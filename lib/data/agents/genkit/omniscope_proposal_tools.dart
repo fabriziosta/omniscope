@@ -15,17 +15,23 @@ List<Tool<dynamic, dynamic>> defineOmniscopeProposalTools(
   final proposeInvestInterestDiff = ai.defineTool(
     name: 'proposeInvestInterestDiff',
     description:
-        'Propose a change to Markets → Invest interest. '
+        'Propose a change to Markets → Invest interest. THIS is the only '
+        'way to add/remove symbols — naming tickers in chat never updates '
+        'the list. Call this in the same turn when you recommend adds or '
+        'the user asks to add suggested symbols. '
         'Input: {"add":["AAPL"],"remove":["MSFT"],"rationale":"why"} '
         'or {"set":["AAPL","SPY"],"rationale":"why"} for a full replace. '
         'Respect getMandate maxSymbols and universe. '
         '${deps.autopilotEnabled ? 'Autopilot is ON: add-only proposals '
             '(non-empty add, empty remove, no set) from investigation '
-            'roles may apply without Confirm; remove/set still need '
-            'Confirm. Prefer add-only when suggesting new symbols. ' : ''}'
+            'roles may apply without Confirm after this tool succeeds; '
+            'remove/set still need Confirm. Prefer add-only when '
+            'suggesting new symbols. Autopilot does not invent proposals '
+            'from prose. ' : ''}'
         'Otherwise the user taps Confirm under the proposal card in this '
-        'chat — do not claim the list already changed unless Autopilot '
-        'applied an add. Activity is read-only archive (Open chat).',
+        'chat — do not claim the list already changed or that a proposal '
+        'is pending unless this tool just succeeded. Activity is '
+        'read-only archive (Open chat).',
     inputSchema: inputSchema,
     fn: (input, _) async {
       final propose = deps.proposeInvestInterest;

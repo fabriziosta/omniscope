@@ -3,7 +3,6 @@ import 'package:omniscope/data/agents/agent_app_settings.dart';
 import 'package:omniscope/data/agents/agent_fleet_status.dart';
 import 'package:omniscope/data/agents/agent_role_prompts.dart';
 import 'package:omniscope/data/agents/chat_models.dart';
-import 'package:omniscope/data/agents/genkit/agent_tool_registry.dart';
 import 'package:omniscope/data/agents/invest_interest_proposal.dart';
 import 'package:omniscope/data/agents/trade_proposal.dart';
 import 'package:omniscope/data/settings/mandate_settings.dart';
@@ -218,36 +217,83 @@ void main() {
       );
     });
 
-    test('autopilotPreamble tells agents to call setChatAutopilot when off', () {
+    test('marketsCatalogPreamble lists curated equity symbols', () {
+      final text = AgentRolePrompts.marketsCatalogPreamble();
+      expect(text, contains('VOO'));
+      expect(text, contains('MSFT'));
+      expect(text, contains('KO'));
+      expect(text, contains('BTC_USD'));
+      expect(
+        AgentRolePrompts.forRoleId('marketResearch'),
+        contains('Curated Markets catalog'),
+      );
+      expect(
+        AgentRolePrompts.orchestratorSystem(),
+        contains('proposeInvestInterestDiff'),
+      );
+    });
+
+    test('focusSymbolsPreamble requires pin even when on Invest interest', () {
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const []),
+        contains('pinChatSymbols'),
+      );
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const []),
+        contains('Invest interest'),
+      );
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const []),
+        contains('prose'),
+      );
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
+        contains('BRK-B'),
+      );
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
+        contains('Invest interest alone does not add chips'),
+      );
+    });
+
+    test('autopilotPreamble tells agents to ask the user when off', () {
       expect(
         AgentRolePrompts.autopilotPreamble(false),
-        contains('setChatAutopilot'),
+        contains('You cannot enable Autopilot'),
       );
       expect(
         AgentRolePrompts.autopilotPreamble(false),
-        contains('{"enabled":true}'),
+        contains('Autopilot pill'),
       );
       expect(
         AgentRolePrompts.autopilotPreamble(false),
         isNot(contains('Autopilot is ON')),
       );
       expect(
+        AgentRolePrompts.autopilotPreamble(false),
+        isNot(contains('setChatAutopilot')),
+      );
+      expect(
         AgentRolePrompts.autopilotPreamble(true),
         contains('Autopilot is ON'),
       );
       expect(
-        AgentRolePrompts.forRoleId(
-          'intradayTrading',
-          autopilotEnabled: false,
-        ),
-        contains('setChatAutopilot'),
+        AgentRolePrompts.autopilotPreamble(true),
+        contains('You cannot toggle Autopilot'),
       );
       expect(
         AgentRolePrompts.forRoleId(
           'intradayTrading',
           autopilotEnabled: false,
         ),
-        contains(AgentToolIds.setChatAutopilot),
+        contains('You cannot enable Autopilot'),
+      );
+      expect(
+        AgentRolePrompts.forRoleId(
+          'intradayTrading',
+          autopilotEnabled: false,
+        ),
+        isNot(contains('setChatAutopilot')),
       );
     });
   });

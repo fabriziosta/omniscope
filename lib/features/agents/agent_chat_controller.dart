@@ -156,10 +156,8 @@ class AgentChatController extends ChangeNotifier {
 
   AgentChatThread get thread => _chats.threadFor(chatId);
 
-  List<AgentRoleDefinition> get enabledRoles => [
-        for (final r in _agents.availableRoles)
-          if (thread.agentSettings.isRoleEnabled(r.id)) r,
-      ];
+  /// All catalog specialties — always available to the orchestrator.
+  List<AgentRoleDefinition> get enabledRoles => _agents.availableRoles;
 
   String? preferredPortfolioId() =>
       _proposalActions.preferredPortfolioId(chatId: chatId);
@@ -412,31 +410,6 @@ class AgentChatController extends ChangeNotifier {
               scheduleRunning: _scheduleInFlight?.call() ?? false,
               currentChatId: chatId,
             ).toAgentSummary(),
-        setChatAutopilot: ({required bool enabled}) async {
-          if (enabled) {
-            final block = _chats.autopilotEnableBlockReason(chatId);
-            if (block != null) return block;
-          }
-          final next = await _chats.setAutopilotEnabled(
-            chatId,
-            enabled: enabled,
-          );
-          if (enabled && !next.autopilotEnabled) {
-            return _chats.autopilotEnableBlockReason(chatId) ??
-                'Could not enable Autopilot.';
-          }
-          if (enabled) {
-            final applied = await applyPendingAutopilotInvestInterest();
-            if (applied > 0) {
-              return 'Autopilot ON for this chat (pinned). Applied $applied '
-                  'pending Invest interest '
-                  '${applied == 1 ? 'add' : 'adds'}.';
-            }
-            return 'Autopilot ON for this chat (pinned). Risk-approved trades '
-                'and add-only Invest interest may apply without Confirm.';
-          }
-          return 'Autopilot OFF for this chat. Confirm is required again.';
-        },
         pinChatSymbols: (symbols) async {
           final next = await _chats.pinFocusSymbols(chatId, symbols);
           return next.focusSymbols;
@@ -611,7 +584,7 @@ class AgentChatController extends ChangeNotifier {
         ),
       );
 
-      // Re-read: setChatAutopilot may have enabled Autopilot mid-turn.
+      // Re-read: user may have toggled Autopilot in the UI during the turn.
       final autopilotNow = _chats.threadFor(chatId).autopilotEnabled;
 
       if (proposal != null &&

@@ -158,11 +158,18 @@ void main() {
       expect(orch, contains('Avoid Markdown headings'));
     });
 
-    test('preamble empty when no symbols', () {
-      expect(AgentRolePrompts.investInterestPreamble(const []), isEmpty);
+    test('preamble guides adds when list empty', () {
+      expect(
+        AgentRolePrompts.investInterestPreamble(const []),
+        contains('proposeInvestInterestDiff'),
+      );
+      expect(
+        AgentRolePrompts.investInterestPreamble(const []),
+        contains('prose suggestions alone never update the list'),
+      );
       expect(
         AgentRolePrompts.forRoleId('marketResearch'),
-        isNot(contains('invest interest list')),
+        contains('Invest interest list is empty'),
       );
     });
 

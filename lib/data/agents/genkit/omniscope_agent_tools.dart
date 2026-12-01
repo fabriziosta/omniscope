@@ -31,10 +31,6 @@ typedef ForgetFactFn = Future<bool> Function(String idOrText);
 /// Compact fleet / Autopilot / Schedule status (no sibling transcripts).
 typedef GetAgentFleetStatusFn = String Function();
 
-/// Enable or disable Autopilot for this chat (applies immediately).
-/// Returns a short status message for the model (success or block reason).
-typedef SetChatAutopilotFn = Future<String> Function({required bool enabled});
-
 /// Pin symbols onto this chat's focus list (applies immediately).
 typedef PinChatSymbolsFn = Future<List<String>> Function(List<String> symbols);
 
@@ -61,7 +57,6 @@ class OmniscopeAgentToolDeps {
     this.rememberFact,
     this.forgetFact,
     this.getFleetStatus,
-    this.setChatAutopilot,
     this.pinChatSymbols,
     this.unpinChatSymbols,
     this.proposeInvestInterest,
@@ -106,9 +101,6 @@ class OmniscopeAgentToolDeps {
 
   /// When set, [getAgentFleetStatus] returns Autopilot / Schedule / rails.
   final GetAgentFleetStatusFn? getFleetStatus;
-
-  /// When set, [setChatAutopilot] enables/disables Autopilot for this chat.
-  final SetChatAutopilotFn? setChatAutopilot;
 
   /// When set, [pinChatSymbols] tool appends to this chat's focus list.
   final PinChatSymbolsFn? pinChatSymbols;

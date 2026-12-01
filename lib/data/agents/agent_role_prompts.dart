@@ -1,3 +1,4 @@
+import '../market/models.dart';
 import 'genkit/agent_tool_registry.dart';
 import 'models.dart';
 
@@ -27,10 +28,14 @@ class AgentRolePrompts {
       'conversation and cite those figures. Never claim an order was '
       'already filled unless the user confirms it in the app. When sizing '
       'lists or trades, respect Mandate goal, universe, and risk rails '
-      '(use getMandate if available). For Invest interest changes, use '
-      'proposeInvestInterestDiff when that tool is available; do not invent '
-      'that the list already changed unless Autopilot add-only applied it. '
-      'Confirm means the user taps Confirm under the proposal card in chat.';
+      '(use getMandate if available). For Invest interest changes, you MUST '
+      'call proposeInvestInterestDiff when that tool is available — naming '
+      'tickers in prose, saying a proposal is "ready", or saying Autopilot '
+      '"will apply" does nothing. Never claim the list changed or that an '
+      'add is pending unless that tool just succeeded in this turn. '
+      'Confirm means the user taps Confirm under the proposal card in chat '
+      '(Autopilot add-only may apply without Confirm after a successful '
+      'tool call).';
 
   static const _tradeJsonFooter =
       'End your reply with a single fenced JSON block (and nothing after it) '
@@ -61,13 +66,17 @@ class AgentRolePrompts {
             'treat those figures as the starting context (do not invent prices). '
             'Refresh or dig deeper with quotes/history tools — pass an '
             'appropriate range/interval on history (e.g. 1d/15m for '
-            'intraday moves, 1mo/1d for monthly). When the watch universe '
-            'should change, prefer add-only Invest interest diffs when '
-            'Autopilot is on; remove/set still need Confirm. When a discovered '
-            'symbol warrants a trade check and a trading peer is listed under '
-            '<sub-agents>, delegate a focused task (symbol + thesis) instead '
-            'of inventing orders yourself. Do not invent precise fundamentals '
-            'you were not given. Do not emit executable buy/sell JSON yourself.',
+            'intraday moves, 1mo/1d for monthly). When suggesting symbols to '
+            'add to Invest interest (or the user asks to add ones you named), '
+            'call proposeInvestInterestDiff with add-only in the same turn — '
+            'prefer add-only when Autopilot is on; remove/set still need '
+            'Confirm. Pick from the curated Markets catalog / crypto spot '
+            'pairs (validate with getQuotes); do not invent listings. When a '
+            'discovered symbol warrants a trade check and a trading peer is '
+            'listed under <sub-agents>, delegate a focused task (symbol + '
+            'thesis) instead of inventing orders yourself. Do not invent '
+            'precise fundamentals you were not given. Do not emit executable '
+            'buy/sell JSON yourself.',
     'liveBalanceExplainer':
         '$_sharedGuardrails Your role is Live Balance Explainer. '
             'Explain the user\'s live exchange snapshot in plain language: '
@@ -165,9 +174,31 @@ class AgentRolePrompts {
         '${mandatePreamble(mandateSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
+        '${_marketsCatalogForRole(roleId)}'
         '${memoryPreamble(memorySummary, memoryEnabled: memoryEnabled)}'
         '${fleetStatusPreamble(autopilotEnabled: autopilotEnabled, memoryEnabled: memoryEnabled)}'
         '${autopilotPreamble(autopilotEnabled)}';
+  }
+
+  static String _marketsCatalogForRole(String roleId) {
+    if (roleId == 'marketResearch' ||
+        roleId == 'portfolioGuide' ||
+        roleId == 'intradayTrading' ||
+        roleId == 'marketsLiteracy') {
+      return marketsCatalogPreamble();
+    }
+    return '';
+  }
+
+  /// Curated Markets equity catalog (+ crypto spot examples) for discovery.
+  static String marketsCatalogPreamble() {
+    final indices = watchlistSymbolsForKind(MarketAssetKind.indices).join(', ');
+    final etfs = watchlistSymbolsForKind(MarketAssetKind.etfs).join(', ');
+    final stocks = watchlistSymbolsForKind(MarketAssetKind.stocks).join(', ');
+    return ' Curated Markets catalog (use these — not invented listings; '
+        'validate with getQuotes when unsure). Indices: $indices. '
+        'ETFs: $etfs. Stocks: $stocks. Crypto spot examples: BTC_USD, '
+        'ETH_USD (and other venue pairs — validate with getQuotes).';
   }
 
   /// Appended from [AgentToolRegistry] so prompt tool lists match ACL.
@@ -210,17 +241,22 @@ class AgentRolePrompts {
         'For pure investigate→trade flows (research first, then sizing), '
         'call research and trading in that order. '
         'Synthesize a clear final answer for the user. '
-        'Never invent fills. Do not claim Invest interest or orders changed '
-        'without Confirm (except Autopilot add-only Invest interest when '
-        'enabled). Confirm means the user taps Confirm under the proposal '
-        'card in this chat — chat replies and Activity do not apply changes. '
-        'When a trading specialty returns trade JSON, you may include that '
-        'fenced JSON block at the end of your reply so the app can create a '
-        'Confirm-gated proposal.'
+        'Never invent fills. Invest interest adds require a specialty that '
+        'calls proposeInvestInterestDiff — you have no tools yourself; '
+        'delegate to Market Research (or Portfolio Guide) with an explicit '
+        'add task when the user wants symbols on that list. Do not claim a '
+        'proposal is ready, that Autopilot will apply adds, or that the list '
+        'changed unless that tool succeeded this turn. Confirm means the '
+        'user taps Confirm under the proposal card (Autopilot add-only may '
+        'apply after a successful tool call). Chat replies and Activity do '
+        'not apply changes. When a trading specialty returns trade JSON, '
+        'you may include that fenced JSON block at the end of your reply so '
+        'the app can create a Confirm-gated proposal.'
         '${moodPreamble(mood: answerMood, note: answerMoodNote)}'
         '${mandatePreamble(mandateSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
+        '${marketsCatalogPreamble()}'
         '${memoryPreamble(memorySummary, memoryEnabled: memoryEnabled)}'
         '${fleetStatusPreamble(autopilotEnabled: autopilotEnabled, memoryEnabled: memoryEnabled)}'
         '${autopilotPreamble(autopilotEnabled)}';
@@ -233,18 +269,22 @@ class AgentRolePrompts {
         if (s.trim().isNotEmpty) s.trim().toUpperCase(),
     ];
     if (cleaned.isEmpty) {
-      return ' This chat focus list is empty. The user cannot pin or unpin '
-          'symbols — only you can. When you investigate or trade a concrete '
-          'ticker, call pinChatSymbols so the user sees it above the '
-          'composer. Use unpinChatSymbols when a symbol is no longer '
-          'relevant. Do not confuse focus symbols with Markets → Invest '
-          'interest.';
+      return ' This chat focus list is empty (chips above the composer). '
+          'The user cannot pin or unpin — only you can. Markets → Invest '
+          'interest is a different list: a symbol already there still needs '
+          'pinChatSymbols to appear in this chat. Whenever you name a '
+          'concrete ticker in your reply (recommend, already-on-list, '
+          'compare, or discuss), call pinChatSymbols for it before or as '
+          'you answer — do not only mention it in prose. Use '
+          'unpinChatSymbols when a symbol is no longer relevant.';
     }
-    return ' This chat focus symbols (pinned for this conversation only — '
-        'not Invest interest): ${cleaned.join(', ')}. Prefer these when '
-        'continuing work in this chat. The user cannot change this list; '
-        'only you can. Call getChatFocusSymbols to re-read; '
-        'pinChatSymbols / unpinChatSymbols to update (immediate, no Confirm).';
+    return ' This chat focus symbols (chips above composer — not Invest '
+        'interest): ${cleaned.join(', ')}. Prefer these when continuing. '
+        'The user cannot change this list; only you can. Whenever you name '
+        'another concrete ticker in your reply, call pinChatSymbols for it '
+        '(Invest interest alone does not add chips). Call '
+        'getChatFocusSymbols to re-read; unpinChatSymbols to remove '
+        '(immediate, no Confirm).';
   }
 
   /// Appended from per-chat Agent settings answer mood (delivery only).
@@ -270,21 +310,25 @@ class AgentRolePrompts {
     return ' $text Call getMandate if you need to re-read policy.';
   }
 
-  /// Autopilot state for this chat + how to change it via tool.
+  /// Autopilot state for this chat + UI-only toggle instructions.
   static String autopilotPreamble(bool enabled) {
     if (enabled) {
       return ' Autopilot is ON: investigation add-only Invest interest '
           'proposals (add with empty remove, no set) from marketResearch / '
-          'portfolioGuide may apply without Confirm. Prefer add-only diffs. '
-          'remove/set still need Confirm. Risk-approved trade proposals may '
-          'auto-submit to the default portfolio. To turn Autopilot off, call '
-          'setChatAutopilot with {"enabled":false}.';
+          'portfolioGuide / orchestrator-stamped tool calls may apply '
+          'without Confirm — but only after proposeInvestInterestDiff '
+          'succeeds; Autopilot does not invent proposals from chat text. '
+          'Prefer add-only diffs. remove/set still need Confirm. '
+          'Risk-approved trade proposals may auto-submit to the default '
+          'portfolio. You cannot toggle Autopilot — if the user wants it '
+          'off, ask them to use the Autopilot pill on the Agents list or '
+          'this chat\'s ⋯ menu.';
     }
-    return ' Autopilot is OFF for this chat. If the user asks to enable '
-        'Autopilot (or "turn Autopilot on"), call setChatAutopilot with '
-        '{"enabled":true} immediately — do not only call getAgentFleetStatus '
-        'or ask them to tap the pill first. Do not claim Autopilot is on until '
-        'that tool succeeds (cap: 5 chats). The Autopilot pill also toggles it.';
+    return ' Autopilot is OFF for this chat. You cannot enable Autopilot. '
+        'If the user asks to turn Autopilot on (or "enable Autopilot"), tell '
+        'them to use the Autopilot pill on the Agents list or this chat\'s '
+        '⋯ menu — never claim it is on, never say you are turning it on, and '
+        'do not invent a tool call for it (cap: 5 chats).';
   }
 
   /// Shared cross-chat memory facts (only when Memory is on for this chat).
@@ -324,15 +368,20 @@ class AgentRolePrompts {
         if (s.trim().isNotEmpty) s.trim().toUpperCase(),
     ];
     if (cleaned.isEmpty) {
-      if (!autopilotEnabled) return '';
       return ' Invest interest list is empty. To add symbols, call '
-          'proposeInvestInterestDiff with add-only (Autopilot may apply).';
+          'proposeInvestInterestDiff with add-only'
+          '${autopilotEnabled ? ' (Autopilot may apply after the tool '
+              'succeeds)' : ' (user taps Confirm)'}'
+          ' — prose suggestions alone never update the list.';
     }
     final gate = autopilotEnabled
-        ? 'prefer add-only proposeInvestInterestDiff (Autopilot may apply '
-            'adds; remove/set need Confirm)'
-        : 'call proposeInvestInterestDiff — never claim it changed without '
-            'Confirm';
+        ? 'call proposeInvestInterestDiff with add-only (Autopilot may apply '
+            'adds only after that tool succeeds; remove/set need Confirm). '
+            'Never say adds are pending or applied without a successful '
+            'tool result this turn'
+        : 'call proposeInvestInterestDiff — never claim it changed or that '
+            'a proposal exists without a successful tool result (user taps '
+            'Confirm)';
     return ' User invest interest list (symbols they want to consider '
         'investing in): ${cleaned.join(', ')}. Prefer these when relevant; '
         'still answer other symbols if asked. Call getInvestInterest if you '
@@ -502,13 +551,17 @@ class AgentRolePrompts {
         if (forceOptionalSymbolPlaceholder) {
           return 'Suggest investment ideas worth adding to Invest interest. '
               'Use Mandate, the current Invest interest list, and Markets / '
-              'crypto catalogs — not invented listings. '
+              'crypto catalogs — not invented listings. Call '
+              'proposeInvestInterestDiff (add-only) for the symbols you '
+              'recommend in the same turn. '
               'Optional focus: $draftSymbolPlaceholder '
               '(or delete that sentence).';
         }
         return 'Suggest investment ideas worth adding to Invest interest. '
             'Use Mandate, the current Invest interest list, and Markets / '
-            'crypto catalogs — not invented listings.';
+            'crypto catalogs — not invented listings. Call '
+            'proposeInvestInterestDiff (add-only) for the symbols you '
+            'recommend in the same turn.';
       case 'liveBalanceExplainer':
         final buf = StringBuffer('Explain my live balances.');
         if (sym.isNotEmpty) {

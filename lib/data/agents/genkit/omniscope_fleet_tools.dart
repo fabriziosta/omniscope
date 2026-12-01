@@ -19,8 +19,8 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
         'and today\'s Autopilot fill / realized P&L rails. '
         'No other chat messages. Input: {} (no fields required). '
         'Call before proposing duplicate trades or Invest interest adds. '
-        'Do not use this instead of setChatAutopilot when the user asks '
-        'to turn Autopilot on or off.',
+        'Autopilot is user-only: if they ask to turn it on or off, tell '
+        'them to use the Autopilot pill or chat ⋯ menu — you cannot toggle it.',
     inputSchema: inputSchema,
     fn: (input, _) async {
       final get = deps.getFleetStatus;
@@ -28,38 +28,6 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
         return .response('Fleet status is not available in this turn.');
       }
       return .response(get());
-    },
-  );
-
-  final setChatAutopilot = ai.defineTool(
-    name: AgentToolIds.setChatAutopilot,
-    description:
-        'Enable or disable Autopilot for THIS chat only. Applies '
-        'immediately (also available via the Autopilot pill). '
-        'When enabling, risk-approved trades and add-only Invest interest '
-        'may apply without Confirm; at most 5 chats may have Autopilot on. '
-        'Input: {"enabled":true} or {"enabled":false}. '
-        'When the user asks to enable Autopilot, call this — do not only '
-        'check fleet status or ask them to tap the pill first.',
-    inputSchema: inputSchema,
-    fn: (input, _) async {
-      final set = deps.setChatAutopilot;
-      if (set == null) {
-        return .response('Autopilot control is not available in this turn.');
-      }
-      final enabled = OmniscopeAgentToolHelpers.readBool(
-        OmniscopeAgentToolHelpers.asMap(input)['enabled'],
-      );
-      if (enabled == null) {
-        return .response(
-          'Provide enabled as true or false, e.g. {"enabled":true}.',
-        );
-      }
-      try {
-        return .response(await set(enabled: enabled));
-      } catch (e) {
-        return .response('Could not update Autopilot: $e');
-      }
     },
   );
 
@@ -89,9 +57,12 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
     name: AgentToolIds.pinChatSymbols,
     description:
         'Pin symbols onto THIS chat focus list (chips above composer). '
+        'Call this whenever you name a concrete ticker in your reply — '
+        'including ones already on Markets → Invest interest. Focus chips '
+        'are not Invest interest; prose alone never adds a chip. '
         'Only you can manage this list — the user has no pin/unpin UI. '
         'Applies immediately — no Confirm. Cap 12; oldest drop. '
-        'Not Invest interest. Input: {"symbols":["AAPL","ETH_USD"]}.',
+        'Input: {"symbols":["AAPL","ETH_USD"]}.',
     inputSchema: inputSchema,
     fn: (input, _) async {
       final pin = deps.pinChatSymbols;
@@ -148,7 +119,6 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
 
   return [
     getAgentFleetStatus,
-    setChatAutopilot,
     getChatFocusSymbols,
     pinChatSymbols,
     unpinChatSymbols,

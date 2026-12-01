@@ -47,6 +47,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
 
   ShellNavigationController? _shellNav;
   var _openingPendingChat = false;
+  var _creatingDefaultChat = false;
 
   /// Latest [MasterDetailShell] closeNav from [sidebarBuilder].
   VoidCallback? _closeNav;
@@ -61,7 +62,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
       _shellNav!.addListener(_onShellNavChanged);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _maybeOpenPendingChat();
+      _handleAgentsTabFocus();
     });
   }
 
@@ -72,7 +73,49 @@ class _AgentsScreenState extends State<AgentsScreen> {
   }
 
   void _onShellNavChanged() {
-    _maybeOpenPendingChat();
+    _handleAgentsTabFocus();
+  }
+
+  /// Deep-link open first; otherwise seed an empty chat when the tab is empty.
+  Future<void> _handleAgentsTabFocus() async {
+    await _maybeOpenPendingChat();
+    await _maybeEnsureDefaultChat();
+  }
+
+  /// When the Agents tab opens with zero chats and an LLM key is ready, create
+  /// one empty thread so the navbar chat icon lands in a usable composer.
+  Future<void> _maybeEnsureDefaultChat() async {
+    if (!mounted || _openingPendingChat || _creatingDefaultChat) return;
+    final shellNav = _shellNav;
+    if (shellNav == null) return;
+    if (shellNav.tabIndex != ShellNavigationController.agentsTabIndex) return;
+    if (shellNav.pendingAgentChatOpen != null) return;
+
+    final chats = context.read<AgentChatRepository>();
+    if (chats.threads.isNotEmpty) return;
+
+    final secrets = context.read<EnvSecretsRepository>();
+    final runtime = context.read<LlmRuntimeSettings>();
+    if (!LlmModelRouter.hasAnyEndpoint(
+      runtime: runtime,
+      keys: secrets.llmKeys,
+    )) {
+      return;
+    }
+
+    _creatingDefaultChat = true;
+    try {
+      final thread = await chats.createChat();
+      if (!mounted) return;
+      setState(() {
+        _clearLaunchParams();
+        _selectedChatId = thread.chatId;
+      });
+      // Mobile: show the composer, not the empty chat-list drawer.
+      _closeNav?.call();
+    } finally {
+      _creatingDefaultChat = false;
+    }
   }
 
   void _clearLaunchParams() {

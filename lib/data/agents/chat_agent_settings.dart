@@ -1,12 +1,14 @@
 import 'agent_app_settings.dart';
 import 'models.dart';
 
-/// Per-chat agent prefs: answer mood, specialty enablement, Autopilot portfolio.
+/// Per-chat agent prefs: answer mood and Autopilot portfolio.
+///
+/// All catalog specialties are always available to the orchestrator; specialty
+/// enablement is not user-configurable.
 class ChatAgentSettings {
   const ChatAgentSettings({
     this.answerMood = AgentAnswerMood.plain,
     this.answerMoodNote,
-    this.disabledRoleIds = const {},
     this.autopilotExchangeId,
   });
 
@@ -14,16 +16,12 @@ class ChatAgentSettings {
 
   final AgentAnswerMood answerMood;
   final String? answerMoodNote;
-  final Set<String> disabledRoleIds;
   final String? autopilotExchangeId;
-
-  bool isRoleEnabled(String roleId) => !disabledRoleIds.contains(roleId);
 
   ChatAgentSettings copyWith({
     AgentAnswerMood? answerMood,
     String? answerMoodNote,
     bool clearAnswerMoodNote = false,
-    Set<String>? disabledRoleIds,
     String? autopilotExchangeId,
     bool clearAutopilotExchangeId = false,
   }) {
@@ -32,7 +30,6 @@ class ChatAgentSettings {
       answerMoodNote: clearAnswerMoodNote
           ? null
           : (answerMoodNote ?? this.answerMoodNote),
-      disabledRoleIds: disabledRoleIds ?? this.disabledRoleIds,
       autopilotExchangeId: clearAutopilotExchangeId
           ? null
           : (autopilotExchangeId ?? this.autopilotExchangeId),
@@ -40,21 +37,20 @@ class ChatAgentSettings {
   }
 
   /// Seeds from legacy global [AgentAppSettings] chat-scoped fields.
+  ///
+  /// Legacy `disabledRoleIds` are ignored — specialties stay always on.
   factory ChatAgentSettings.fromAppSettings(AgentAppSettings app) {
     return ChatAgentSettings(
       answerMood: app.answerMood,
       answerMoodNote: app.answerMoodNote,
-      disabledRoleIds: Set<String>.from(app.disabledRoleIds),
       autopilotExchangeId: app.autopilotExchangeId,
     );
   }
 
   Map<String, dynamic> toJson() {
-    final disabled = disabledRoleIds.toList()..sort();
     return {
       'answerMood': answerMood.name,
       if (answerMoodNote != null) 'answerMoodNote': answerMoodNote,
-      if (disabled.isNotEmpty) 'disabledRoleIds': disabled,
       if (autopilotExchangeId != null && autopilotExchangeId!.trim().isNotEmpty)
         'autopilotExchangeId': autopilotExchangeId!.trim(),
     };
@@ -65,7 +61,6 @@ class ChatAgentSettings {
     final map = Map<String, dynamic>.from(raw);
     final moodRaw = map['answerMood'];
     final noteRaw = map['answerMoodNote'];
-    final disabledRaw = map['disabledRoleIds'] as List? ?? const [];
     final exchangeRaw = map['autopilotExchangeId'];
     final exchange = exchangeRaw is String ? exchangeRaw.trim() : '';
     return ChatAgentSettings(
@@ -73,10 +68,6 @@ class ChatAgentSettings {
       answerMoodNote: AgentAppSettings.normalizeAnswerMoodNote(
         noteRaw is String ? noteRaw : null,
       ),
-      disabledRoleIds: {
-        for (final id in disabledRaw)
-          if (id is String && id.trim().isNotEmpty) id.trim(),
-      },
       autopilotExchangeId: exchange.isEmpty ? null : exchange,
     );
   }
@@ -85,21 +76,15 @@ class ChatAgentSettings {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! ChatAgentSettings) return false;
-    if (other.answerMood != answerMood) return false;
-    if (other.answerMoodNote != answerMoodNote) return false;
-    if (other.autopilotExchangeId != autopilotExchangeId) return false;
-    if (other.disabledRoleIds.length != disabledRoleIds.length) return false;
-    for (final id in disabledRoleIds) {
-      if (!other.disabledRoleIds.contains(id)) return false;
-    }
-    return true;
+    return other.answerMood == answerMood &&
+        other.answerMoodNote == answerMoodNote &&
+        other.autopilotExchangeId == autopilotExchangeId;
   }
 
   @override
   int get hashCode => Object.hash(
         answerMood,
         answerMoodNote,
-        Object.hashAllUnordered(disabledRoleIds),
         autopilotExchangeId,
       );
 }

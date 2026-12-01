@@ -413,7 +413,6 @@ void main() {
       agentSettings: const ChatAgentSettings(
         answerMood: AgentAnswerMood.concise,
         answerMoodNote: 'Bullets',
-        disabledRoleIds: {'cryptoSpotPrimer'},
         autopilotExchangeId: 'practice',
       ),
     );
@@ -421,8 +420,17 @@ void main() {
     expect(json['agentSettings'], isA<Map>());
     expect(json['agentSettings']['answerMood'], 'concise');
     expect(json['agentSettings']['answerMoodNote'], 'Bullets');
-    expect(json['agentSettings']['disabledRoleIds'], ['cryptoSpotPrimer']);
+    expect(json['agentSettings'].containsKey('disabledRoleIds'), isFalse);
     expect(json['agentSettings']['autopilotExchangeId'], 'practice');
+
+    final withLegacyDisable = Map<String, dynamic>.from(json);
+    (withLegacyDisable['agentSettings'] as Map)['disabledRoleIds'] = [
+      'cryptoSpotPrimer',
+    ];
+    final stripped = AgentChatThread.fromJson(withLegacyDisable);
+    expect(stripped.agentSettings.answerMood, AgentAnswerMood.concise);
+    expect(stripped.toJson()['agentSettings'].containsKey('disabledRoleIds'),
+        isFalse);
 
     final legacy = Map<String, dynamic>.from(json)..remove('agentSettings');
     final parsed = AgentChatThread.fromJson(legacy);
@@ -472,7 +480,6 @@ void main() {
     final seeded = repo.threadFor('c_legacy_as').agentSettings;
     expect(seeded.answerMood, AgentAnswerMood.coaching);
     expect(seeded.answerMoodNote, 'Keep it short');
-    expect(seeded.disabledRoleIds, {'liveBalance'});
     expect(seeded.autopilotExchangeId, 'crypto_com');
 
     expect(app.hasLegacyChatScopedFields, isFalse);
@@ -504,12 +511,10 @@ void main() {
       created.chatId,
       const ChatAgentSettings(
         answerMood: AgentAnswerMood.formal,
-        disabledRoleIds: {'marketsLiteracy'},
         autopilotExchangeId: 'practice',
       ),
     );
     expect(next.agentSettings.answerMood, AgentAnswerMood.formal);
-    expect(next.agentSettings.disabledRoleIds, {'marketsLiteracy'});
     expect(next.agentSettings.autopilotExchangeId, 'practice');
     expect(next.updatedAt, before);
 

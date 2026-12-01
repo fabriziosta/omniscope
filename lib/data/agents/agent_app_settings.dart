@@ -44,10 +44,11 @@ class AgentRoleOverride {
 
 /// Schedule and silent Autopilot rails — Settings → Agents (memory is separate).
 ///
-/// Mood, specialty enablement, and Autopilot portfolio live on each
-/// [AgentChatThread]. [autopilotEnabled] remains only for one-shot migration
-/// from older configs. Mood / disabled roles / exchange id remain readable for
-/// [migrateGlobalAgentSettingsIfNeeded] then [clearChatScopedFields].
+/// Mood and Autopilot portfolio live on each [AgentChatThread]. Specialties are
+/// always available to the orchestrator. [autopilotEnabled] remains only for
+/// one-shot migration from older configs. Legacy mood / disabled roles /
+/// exchange id remain readable for [migrateGlobalAgentSettingsIfNeeded] then
+/// [clearChatScopedFields] (disabled roles are not re-applied to chats).
 class AgentAppSettings extends ChangeNotifier {
   AgentAppSettings({this.store});
 
@@ -104,8 +105,6 @@ class AgentAppSettings extends ChangeNotifier {
     if (trimmed.length <= maxAnswerMoodNoteLength) return trimmed;
     return trimmed.substring(0, maxAnswerMoodNoteLength);
   }
-
-  bool isRoleEnabled(String roleId) => !_disabledRoleIds.contains(roleId);
 
   AgentRoleOverride? overrideFor(String roleId) => _overrides[roleId];
 
@@ -292,16 +291,6 @@ class AgentAppSettings extends ChangeNotifier {
   /// Reset Autopilot, Schedule, role enable, and overrides to defaults.
   Future<void> resetToDefaults() async {
     _resetDefaults();
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> setRoleEnabled(String roleId, bool enabled) async {
-    if (enabled) {
-      _disabledRoleIds.remove(roleId);
-    } else {
-      _disabledRoleIds.add(roleId);
-    }
     await _persist();
     notifyListeners();
   }

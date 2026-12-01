@@ -4,7 +4,6 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/agents/agent_app_settings.dart';
 import '../../data/agents/agent_chat_repository.dart';
-import '../../data/agents/agents_repository.dart';
 import '../../data/agents/chat_agent_settings.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/models.dart';
@@ -27,7 +26,7 @@ Future<void> showChatAgentSettingsEditor(
     showAppToast(
       context,
       title: 'Agent settings saved',
-      description: 'Mood, specialties, and portfolio updated for this chat.',
+      description: 'Mood and portfolio updated for this chat.',
     );
   }
 }
@@ -88,22 +87,9 @@ class _ChatAgentSettingsDialogState extends State<_ChatAgentSettingsDialog> {
     }
   }
 
-  void _setRoleEnabled(String roleId, bool enabled) {
-    final disabled = Set<String>.from(_draft.disabledRoleIds);
-    if (enabled) {
-      disabled.remove(roleId);
-    } else {
-      disabled.add(roleId);
-    }
-    setState(() {
-      _draft = _draft.copyWith(disabledRoleIds: disabled);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final agents = context.watch<AgentsRepository>();
     final tradeExecutor = context.watch<TradeExecutor>();
     final venues = tradeExecutor.tradableVenues;
     final portfolioLabel = _draft.autopilotExchangeId ??
@@ -114,9 +100,9 @@ class _ChatAgentSettingsDialogState extends State<_ChatAgentSettingsDialog> {
     return ShadDialog(
       title: const Text('Agent settings'),
       description: Text(
-        'Mood, specialties, and Autopilot portfolio for '
-        '“${widget.thread.title}”. Autopilot on/off and Memory stay on the '
-        'chat ⋯ menu.',
+        'Mood and Autopilot portfolio for “${widget.thread.title}”. '
+        'All specialties stay available to the orchestrator. Autopilot '
+        'on/off and Memory stay on the chat ⋯ menu.',
         style: theme.textTheme.muted,
       ),
       actions: [
@@ -163,29 +149,6 @@ class _ChatAgentSettingsDialogState extends State<_ChatAgentSettingsDialog> {
                 ),
               ),
               const SizedBox(height: 20),
-              Text('Enabled specialties', style: theme.textTheme.large),
-              const SizedBox(height: 4),
-              Text(
-                'Turn roles off to hide their starter prompts and keep them '
-                'out of the orchestrator for this chat.',
-                style: theme.textTheme.muted,
-              ),
-              const SizedBox(height: 8),
-              for (final role in agents.availableRoles) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(role.title, style: theme.textTheme.large),
-                    ),
-                    ShadSwitch(
-                      value: _draft.isRoleEnabled(role.id),
-                      onChanged: (v) => _setRoleEnabled(role.id, v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-              ],
-              const SizedBox(height: 12),
               Text('Autopilot portfolio', style: theme.textTheme.large),
               const SizedBox(height: 4),
               Text(

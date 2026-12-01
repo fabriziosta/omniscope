@@ -185,7 +185,7 @@ class AgentChatThread {
   /// Per-chat investment policy (goal, universe, risk rails).
   final ChatMandate mandate;
 
-  /// Per-chat mood, specialty enablement, and Autopilot portfolio.
+  /// Per-chat mood and Autopilot portfolio (specialties are always on).
   final ChatAgentSettings agentSettings;
 
   /// Present when migrated from a legacy per-role thread.

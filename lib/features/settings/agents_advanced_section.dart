@@ -19,7 +19,7 @@ import '../../widgets/app_toast.dart';
 import 'settings_option_tiles.dart';
 
 /// Settings → Agents: shared memory, Schedule, and local clear/reset actions
-/// (mood / specialties / portfolio are per-chat under Agents list / chat ⋯).
+/// (mood / Autopilot portfolio are per-chat under Agents list / chat ⋯).
 class AgentsAdvancedSectionBody extends StatelessWidget {
   const AgentsAdvancedSectionBody({super.key, this.subsectionKeys});
 
@@ -43,8 +43,9 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
       children: [
         Text(
           'Shared memory and Schedule are device-wide. Answer mood, '
-          'specialties, Autopilot portfolio, and Mandate are edited per chat '
-          '(Agents list or chat title ⋯).',
+          'Autopilot portfolio, and Mandate are edited per chat '
+          '(Agents list or chat title ⋯). All specialties stay available '
+          'to the orchestrator.',
           style: theme.textTheme.muted,
         ),
         const SizedBox(height: settingsSectionGap),

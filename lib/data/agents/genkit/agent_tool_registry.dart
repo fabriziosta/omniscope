@@ -12,7 +12,6 @@ abstract final class AgentToolIds {
   static const rememberFact = 'rememberFact';
   static const forgetFact = 'forgetFact';
   static const getAgentFleetStatus = 'getAgentFleetStatus';
-  static const setChatAutopilot = 'setChatAutopilot';
   static const getChatFocusSymbols = 'getChatFocusSymbols';
   static const pinChatSymbols = 'pinChatSymbols';
   static const unpinChatSymbols = 'unpinChatSymbols';
@@ -30,7 +29,6 @@ abstract final class AgentToolIds {
     rememberFact,
     forgetFact,
     getAgentFleetStatus,
-    setChatAutopilot,
     getChatFocusSymbols,
     pinChatSymbols,
     unpinChatSymbols,
@@ -81,7 +79,6 @@ class AgentToolRegistry {
     AgentToolIds.rememberFact,
     AgentToolIds.forgetFact,
     AgentToolIds.getAgentFleetStatus,
-    AgentToolIds.setChatAutopilot,
     AgentToolIds.getChatFocusSymbols,
     AgentToolIds.pinChatSymbols,
     AgentToolIds.unpinChatSymbols,
@@ -121,7 +118,7 @@ class AgentToolRegistry {
     AgentToolDefinition(
       id: AgentToolIds.proposeInvestInterestDiff,
       shortDescription:
-          'Propose Confirm-gated Invest interest add/remove/set changes',
+          'Required to change Invest interest (prose alone never updates it)',
     ),
     AgentToolDefinition(
       id: AgentToolIds.getAgentMemory,
@@ -139,11 +136,6 @@ class AgentToolRegistry {
       id: AgentToolIds.getAgentFleetStatus,
       shortDescription:
           'Autopilot chats, Schedule, pending Confirm, and daily fill rails',
-    ),
-    AgentToolDefinition(
-      id: AgentToolIds.setChatAutopilot,
-      shortDescription:
-          'Enable or disable Autopilot for this chat (immediate)',
     ),
     AgentToolDefinition(
       id: AgentToolIds.getChatFocusSymbols,
@@ -170,7 +162,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,
@@ -184,7 +175,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,
@@ -200,7 +190,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,
@@ -218,7 +207,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,
@@ -233,7 +221,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,
@@ -247,7 +234,6 @@ class AgentToolRegistry {
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
       AgentToolIds.getAgentFleetStatus,
-      AgentToolIds.setChatAutopilot,
       AgentToolIds.getChatFocusSymbols,
       AgentToolIds.pinChatSymbols,
       AgentToolIds.unpinChatSymbols,

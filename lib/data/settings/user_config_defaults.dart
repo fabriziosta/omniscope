@@ -100,8 +100,8 @@ abstract final class UserConfigDefaults {
       'scheduleSymbols': <String>[],
       'scheduleUseInvestInterest': true,
       // scheduleChatId omitted until Schedule is enabled (null = no linked chat).
-      // Mood / disabledRoleIds / autopilotExchangeId moved to per-chat
-      // agentSettings (legacy keys still migrate once).
+      // Mood / autopilotExchangeId moved to per-chat agentSettings
+      // (legacy keys still migrate once; specialty disable is retired).
     },
     UserConfigKeys.agentChats: {
       'threads': <dynamic>[],

@@ -7,7 +7,6 @@ import '../../core/shell_navigation.dart';
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/agent_launch.dart';
 import '../../data/agents/agents_repository.dart';
-import '../../data/agents/chat_agent_settings.dart';
 import '../../data/agents/llm_model_router.dart';
 import '../../data/agents/llm_runtime_settings.dart';
 import '../../data/crypto/crypto_exchange_registry.dart';
@@ -140,7 +139,6 @@ class AgentLaunchActions {
     }
 
     final agents = context.read<AgentsRepository>();
-    final chats = context.read<AgentChatRepository>();
     final sym = symbol?.trim();
     final portfolioLabel = intent.isPortfolioLevel
         ? _portfolioLabel(context, exchangeId)
@@ -149,18 +147,11 @@ class AgentLaunchActions {
       symbol: sym,
       portfolioLabel: portfolioLabel,
     );
-    final reusable = chats.emptyChatWithTitle(chatTitle);
-    final chatSettings =
-        reusable?.agentSettings ?? ChatAgentSettings.defaults;
     final applicable = AgentLaunchResolver.rolesForIntent(
       availableRoles: agents.availableRoles,
       intent: intent,
     );
-    final enabled = [
-      for (final r in applicable)
-        if (chatSettings.isRoleEnabled(r.id)) r,
-    ];
-    if (enabled.isEmpty) {
+    if (applicable.isEmpty) {
       showAppToast(
         context,
         description: 'No agent is available for this action yet.',
@@ -170,7 +161,7 @@ class AgentLaunchActions {
       return;
     }
 
-    final preferred = enabled.first;
+    final preferred = applicable.first;
     // Reuse empty intent chat when present; draft the composer — user sends.
     await openAgentChat(
       context,

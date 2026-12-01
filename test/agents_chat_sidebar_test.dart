@@ -312,6 +312,31 @@ void main() {
     );
   });
 
+  testWidgets(
+      'opening Agents tab with no chats creates an empty default chat',
+      (tester) async {
+    final shellNav = ShellNavigationController();
+    final pumped = await _pumpAgents(
+      tester: tester,
+      surfaceSize: const Size(390, 844),
+      shellNav: shellNav,
+    );
+
+    expect(pumped.chats.threads, isEmpty);
+    expect(find.textContaining('No chats yet'), findsWidgets);
+
+    shellNav.goToAgents();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(pumped.chats.threads, hasLength(1));
+    expect(pumped.chats.threads.single.messages, isEmpty);
+    expect(pumped.chats.threads.single.title, 'New chat');
+    expect(find.byType(AgentChatScreen), findsOneWidget);
+    expect(find.textContaining('No chats yet'), findsNothing);
+  });
+
   testWidgets('starter prompts hide after the first user message',
       (tester) async {
     final pumped = await _pumpAgents(
