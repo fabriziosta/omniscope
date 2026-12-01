@@ -136,7 +136,7 @@ void main() {
         'defaultChartRange': '99y',
       },
       'agentApp': {
-        'scheduleInterval': 'never',
+        'autopilotEnabled': 'maybe',
       },
       'favorites': {
         'symbols': ['AAPL'],
@@ -153,7 +153,7 @@ void main() {
     expect(display['defaultChartRange'], '1mo');
 
     final agentApp = store.getSlice(UserConfigKeys.agentApp) as Map;
-    expect(agentApp['scheduleInterval'], 'hour1');
+    expect(agentApp['autopilotEnabled'], false);
 
     // Valid user data must survive sanitize.
     final favorites = store.getSlice(UserConfigKeys.favorites) as Map;
@@ -172,7 +172,7 @@ void main() {
       },
       'agentApp': {
         'autopilotEnabled': 'yes',
-        'scheduleSymbols': 'AAPL',
+        'autopilotMaxOpenProposals': 'three',
       },
       'paperPortfolio': {
         'cash': 'lots',
@@ -181,6 +181,7 @@ void main() {
       },
       'favorites': {
         'symbols': 'AAPL',
+        'investInterest': 'AAPL',
       },
     }));
 
@@ -195,7 +196,7 @@ void main() {
 
     final agentApp = store.getSlice(UserConfigKeys.agentApp) as Map;
     expect(agentApp['autopilotEnabled'], false);
-    expect(agentApp['scheduleSymbols'], isA<List>());
+    expect(agentApp['autopilotMaxOpenProposals'], 3);
 
     final paper = store.getSlice(UserConfigKeys.paperPortfolio) as Map;
     expect(paper['cash'], 10000.0);
@@ -204,6 +205,7 @@ void main() {
 
     final favorites = store.getSlice(UserConfigKeys.favorites) as Map;
     expect(favorites['symbols'], isA<List>());
+    expect(favorites['investInterest'], isA<List>());
   });
 
   test('rapid setSlice coalesces debounced persists', () {

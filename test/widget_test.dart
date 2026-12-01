@@ -437,8 +437,11 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel(AppCopy.tabTooltipAgents));
     await tester.pumpAndSettle();
-    expect(find.text('New chat'), findsOneWidget);
-    await tester.tap(find.text('New chat'));
+    // With an LLM key ready, Agents seeds one empty "New chat" thread so the
+    // composer/starters are already visible (sidebar button also says New chat).
+    expect(find.text('New chat'), findsWidgets);
+    // Extra pump so the post-frame close after default-chat seeding lands.
+    await tester.pump();
     await tester.pumpAndSettle();
     expect(find.text('Market research'), findsOneWidget);
     expect(find.textContaining('LangGraph'), findsNothing);

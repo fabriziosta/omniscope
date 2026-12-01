@@ -13,6 +13,7 @@ import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/notifications/app_notification.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/trading/broker_exchange_registry.dart';
 import 'package:omniscope/data/trading/trade_executor.dart';
@@ -46,6 +47,8 @@ void main() {
     await dataSources.load();
     final portfolio = PortfolioRepository(store: store);
     await portfolio.load();
+    final portfolioSettings = PortfolioSettingsRepository(store: store);
+    await portfolioSettings.load();
     final appSettings = AgentAppSettings(store: store);
     await appSettings.load();
     final market = FakeMarketDataClient();
@@ -88,6 +91,7 @@ void main() {
           ChangeNotifierProvider.value(value: notifications),
           ChangeNotifierProvider.value(value: dataSources),
           ChangeNotifierProvider.value(value: portfolio),
+          ChangeNotifierProvider.value(value: portfolioSettings),
           ChangeNotifierProvider.value(value: appSettings),
           Provider<MarketDataClient>.value(value: market),
           Provider<TradeExecutor>.value(
@@ -100,6 +104,9 @@ void main() {
             ),
           ),
           Provider.value(value: const CryptoExchangeRegistry([])),
+          Provider<BrokerExchangeRegistry>.value(
+            value: BrokerExchangeRegistry.empty,
+          ),
         ],
         child: const ShadApp(
           home: ActivityScreen(),

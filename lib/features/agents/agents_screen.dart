@@ -114,8 +114,18 @@ class _AgentsScreenState extends State<AgentsScreen> {
         _clearLaunchParams();
         _selectedChatId = thread.chatId;
       });
-      // Mobile: show the composer, not the empty chat-list drawer.
-      _closeNav?.call();
+      // MasterDetailShell defers tab auto-open to a post-frame callback. Close
+      // on the next two frames so we win whether open was scheduled before or
+      // after this create (composer stays visible, not the chat-list drawer).
+      void closeNavSoon() {
+        if (!mounted) return;
+        _closeNav?.call();
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        closeNavSoon();
+        WidgetsBinding.instance.addPostFrameCallback((_) => closeNavSoon());
+      });
     } finally {
       _creatingDefaultChat = false;
     }
@@ -165,7 +175,14 @@ class _AgentsScreenState extends State<AgentsScreen> {
           ))
               .chatId;
       if (!mounted) return;
-      final alreadyOpen = _selectedChatId == chatId;
+      // Match [build]'s effective selection: when `_selectedChatId` is null the
+      // first thread is shown implicitly, so compare against that too.
+      final effectiveSelected =
+          (_selectedChatId != null &&
+                  chats.threads.any((t) => t.chatId == _selectedChatId))
+              ? _selectedChatId
+              : (chats.threads.isEmpty ? null : chats.threads.first.chatId);
+      final alreadyOpen = effectiveSelected == chatId;
       _applyLaunchParams(pending);
       // Remount only when this chat is already open so draft/autoRun re-applies.
       // Switching chats remounts via chatId in the content key alone — avoid an

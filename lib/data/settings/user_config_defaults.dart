@@ -1,5 +1,4 @@
 import '../../core/brand_colors.dart';
-import '../agents/models.dart';
 import '../portfolio/models.dart';
 import 'user_config_keys.dart';
 
@@ -144,10 +143,6 @@ abstract final class UserConfigDefaults {
     for (final p in BrandColors.all) p.id,
   };
 
-  static final Set<String> _scheduleIntervals = {
-    for (final e in AgentScheduleInterval.values) e.name,
-  };
-
   /// Nested allowlists parallel to [_document] string enum fields.
   ///
   /// Leaf values are [Set<String>] of allowed tokens; intermediate nodes are
@@ -162,9 +157,6 @@ abstract final class UserConfigDefaults {
       'listDensity': {'comfortable', 'compact'},
       'priceFormat': {'full', 'compact'},
       'defaultChartRange': {'1mo', '3mo', '1y'},
-    },
-    UserConfigKeys.agentApp: <String, dynamic>{
-      'scheduleInterval': _scheduleIntervals,
     },
   };
 

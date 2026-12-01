@@ -1,5 +1,3 @@
-import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniscope/core/brand_colors.dart';
@@ -41,7 +39,7 @@ import 'support/memory_config.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('chat message list uses its own SelectionArea for drag-select',
+  testWidgets('assistant bubbles expose Copy answer instead of SelectionArea',
       (tester) async {
     final setup = await tester.runAsync(() async {
       final store = await memoryConfig();
@@ -225,29 +223,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.byType(AgentChatScreen), findsOneWidget);
-    // Message list SelectionArea + any route-level one.
-    expect(find.byType(SelectionArea), findsWidgets);
-
-    final md = find.byType(AgentMarkdownBody);
-    expect(md, findsOneWidget);
-    final box = tester.getRect(md);
-    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await gesture.addPointer(location: box.center);
-    await gesture.down(box.centerLeft + const Offset(8, 0));
-    await tester.pump();
-    await gesture.moveTo(box.centerRight - const Offset(8, 0));
-    await tester.pump();
-    await gesture.up();
-    await tester.pump();
-
-    var anySelected = false;
-    for (final el in find.byType(RichText).evaluate()) {
-      final ro = el.renderObject;
-      if (ro is RenderParagraph && ro.selections.isNotEmpty) {
-        anySelected = true;
-        break;
-      }
-    }
-    expect(anySelected, isTrue, reason: 'markdown reply should be selectable');
+    expect(find.byType(SelectionArea), findsNothing);
+    expect(find.byType(AgentMarkdownBody), findsOneWidget);
+    expect(find.byIcon(LucideIcons.copy), findsOneWidget);
   });
 }

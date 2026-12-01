@@ -5,7 +5,8 @@ import 'package:omniscope/core/fade_page_route.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 void main() {
-  testWidgets('FadePageRoute wraps page in SelectionArea', (tester) async {
+  testWidgets('FadePageRoute does not wrap page in SelectionArea',
+      (tester) async {
     await tester.pumpWidget(
       const ShadApp(
         home: Text('seed'),
@@ -16,13 +17,15 @@ void main() {
     final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
     navigator.push<void>(
       FadePageRoute<void>(
-        builder: (_) => const Center(child: Text('selectable copy')),
+        builder: (_) => const Center(child: Text('page body')),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.byType(SelectionArea), findsWidgets);
-    expect(find.text('selectable copy'), findsOneWidget);
+    // Desktop arrow-key Actions on SelectionArea collide with composers;
+    // copy lives on bubble affordances instead.
+    expect(find.byType(SelectionArea), findsNothing);
+    expect(find.text('page body'), findsOneWidget);
   });
 }

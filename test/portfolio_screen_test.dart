@@ -11,6 +11,7 @@ import 'package:omniscope/data/crypto/exchange_portfolio.dart';
 import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/market/models.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/display_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
@@ -108,6 +109,8 @@ Future<void> _pumpPortfolio(WidgetTester tester) async {
   await displaySettings.load();
   final envSecrets = EnvSecretsRepository(store: store);
   await envSecrets.load();
+  final portfolioSettings = PortfolioSettingsRepository(store: store);
+  await portfolioSettings.load();
 
   await tester.pumpWidget(
     MultiProvider(
@@ -126,6 +129,9 @@ Future<void> _pumpPortfolio(WidgetTester tester) async {
           value: BrokerExchangeRegistry.empty,
         ),
         ChangeNotifierProvider<PortfolioRepository>.value(value: portfolio),
+        ChangeNotifierProvider<PortfolioSettingsRepository>.value(
+          value: portfolioSettings,
+        ),
         ChangeNotifierProvider<DataSourceSettings>.value(value: dataSources),
         ChangeNotifierProvider<DisplaySettings>.value(value: displaySettings),
         ChangeNotifierProvider<EnvSecretsRepository>.value(value: envSecrets),
@@ -168,7 +174,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Live · Crypto.com'), findsOneWidget);
-    expect(find.text('BTC'), findsOneWidget);
+    // Holding row + allocation legend both label BTC.
+    expect(find.text('BTC'), findsWidgets);
     // Wide: selecting a destination leaves the push nav open.
     expect(find.text('Practice'), findsWidgets);
 
@@ -215,7 +222,8 @@ void main() {
 
     expect(find.text('Live · Crypto.com'), findsOneWidget);
     expect(find.textContaining('Real exchange balances'), findsOneWidget);
-    expect(find.text('BTC'), findsOneWidget);
+    // Holding row + allocation legend both label BTC.
+    expect(find.text('BTC'), findsWidgets);
     // CTA label + section heading both say "Balances".
     expect(find.text('Balances'), findsNWidgets(2));
 
