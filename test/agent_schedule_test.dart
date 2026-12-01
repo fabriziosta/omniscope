@@ -13,7 +13,6 @@ import 'package:omniscope/data/agents/chat_models.dart';
 import 'package:omniscope/data/agents/chat_schedule.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
-import 'package:omniscope/data/notifications/app_notification.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
