@@ -42,13 +42,12 @@ class AgentRoleOverride {
   }
 }
 
-/// Schedule and silent Autopilot rails — Settings → Agents (memory is separate).
+/// Silent Autopilot rails + legacy Schedule fields for migration.
 ///
-/// Mood and Autopilot portfolio live on each [AgentChatThread]. Specialties are
-/// always available to the orchestrator. [autopilotEnabled] remains only for
-/// one-shot migration from older configs. Legacy mood / disabled roles /
-/// exchange id remain readable for [migrateGlobalAgentSettingsIfNeeded] then
-/// [clearChatScopedFields] (disabled roles are not re-applied to chats).
+/// Per-chat Schedule lives on [AgentChatThread]. Mood and Autopilot portfolio
+/// also live per chat. [autopilotEnabled] / global schedule fields remain only
+/// for one-shot migration from older configs, then
+/// [clearLegacyScheduleFields] / [clearChatScopedFields].
 class AgentAppSettings extends ChangeNotifier {
   AgentAppSettings({this.store});
 
@@ -73,7 +72,7 @@ class AgentAppSettings extends ChangeNotifier {
   String? _answerMoodNote;
   bool _ready = false;
 
-  /// Default title for the persistent schedule-bound chat.
+  /// Legacy title used when migrating the old global schedule home chat.
   static const scheduleChatTitle = 'Scheduled run';
 
   bool get isReady => _ready;
@@ -146,6 +145,98 @@ class AgentAppSettings extends ChangeNotifier {
     if (until.inMinutes < 60) return 'Next in ${until.inMinutes}m';
     if (until.inHours < 48) return 'Next in ${until.inHours}h';
     return 'Next in ${until.inDays}d';
+  }
+
+  /// Local wall-clock for the next Schedule fire, or null when due / off.
+  ///
+  /// Examples: `Today 14:48`, `Tomorrow 09:05`, `Tue 14:48`, `2026-12-05 14:48`.
+  String? scheduleNextRunLocalLabel(DateTime now) {
+    if (!_scheduleEnabled) return null;
+    final until = scheduleTimeUntilNext(now);
+    if (until == null || until <= Duration.zero) return null;
+    final next = scheduleNextRunAt(now);
+    if (next == null) return null;
+    return formatScheduleNextRunLocal(next, now: now);
+  }
+
+  /// Plain chat status line: exact next trade check (buy/sell suggestions).
+  ///
+  /// Returns null when Schedule is off.
+  String? scheduleTradeCheckStatusLine(
+    DateTime now, {
+    required bool running,
+    required bool autopilotOn,
+  }) {
+    if (!_scheduleEnabled) return null;
+    final autopilotSuffix = autopilotOn
+        ? ' Autopilot may submit risk-approved fills without Confirm.'
+        : ' Confirm still required for fills.';
+    if (running) {
+      return 'Trade check running now (research then buy/sell suggestions).'
+          '$autopilotSuffix';
+    }
+    final until = scheduleTimeUntilNext(now);
+    if (until == null) return null;
+    if (until <= Duration.zero) {
+      return 'Trade check due now — will run while Omniscope stays open.'
+          '$autopilotSuffix';
+    }
+    final relative = _scheduleRelativeShort(until);
+    final local = scheduleNextRunLocalLabel(now);
+    final when = local == null ? relative : '$relative · $local';
+    return 'Next trade check $when (research then buy/sell).$autopilotSuffix';
+  }
+
+  /// Tooltip for the schedule pill (exact next trade check).
+  String scheduleTradeCheckTooltip(
+    DateTime now, {
+    required bool running,
+  }) {
+    if (running) {
+      return 'Trade check running now (research then buy/sell suggestions)';
+    }
+    final until = scheduleTimeUntilNext(now);
+    if (until == null) {
+      return 'Next trade check';
+    }
+    if (until <= Duration.zero) {
+      return 'Trade check due now — will run while Omniscope stays open';
+    }
+    final eta = scheduleEtaLabel(now) ?? 'Next in ${_scheduleRelativeShort(until)}';
+    final local = scheduleNextRunLocalLabel(now);
+    if (local == null) return 'Next trade check · $eta';
+    return 'Next trade check · $eta · $local';
+  }
+
+  static String _scheduleRelativeShort(Duration until) {
+    if (until.inMinutes < 60) return 'in ${until.inMinutes}m';
+    if (until.inHours < 48) return 'in ${until.inHours}h';
+    return 'in ${until.inDays}d';
+  }
+
+  /// Formats [next] in local time relative to [now] (also local-compared).
+  static String formatScheduleNextRunLocal(
+    DateTime next, {
+    required DateTime now,
+  }) {
+    final local = next.toLocal();
+    final localNow = now.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final time = '$hh:$mm';
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
+    final day = DateTime(local.year, local.month, local.day);
+    final deltaDays = day.difference(today).inDays;
+    if (deltaDays == 0) return 'Today $time';
+    if (deltaDays == 1) return 'Tomorrow $time';
+    if (deltaDays > 1 && deltaDays < 7) {
+      const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return '${weekdays[local.weekday - 1]} $time';
+    }
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d $time';
   }
 
   /// Whether [chatId] is the persistent Schedule home chat.
@@ -261,8 +352,8 @@ class AgentAppSettings extends ChangeNotifier {
   }
 
   Map<String, dynamic> toJson() => {
-        // Legacy chat-scoped fields (mood / roles / portfolio) only when
-        // non-default so migrate → clear leaves a clean Schedule-focused slice.
+        // Legacy chat-scoped / global Schedule fields only while non-default so
+        // migrate → clear leaves a clean prefs slice.
         if (_disabledRoleIds.isNotEmpty)
           'disabledRoleIds': _disabledRoleIds.toList()..sort(),
         'overrides': [for (final o in _overrides.values) o.toJson()],
@@ -272,10 +363,12 @@ class AgentAppSettings extends ChangeNotifier {
         if (_autopilotMaxNotional != null)
           'autopilotMaxNotional': _autopilotMaxNotional,
         'autopilotMaxOpenProposals': _autopilotMaxOpenProposals,
-        'scheduleEnabled': _scheduleEnabled,
-        'scheduleInterval': _scheduleInterval.name,
-        'scheduleSymbols': _scheduleSymbols,
-        'scheduleUseInvestInterest': _scheduleUseInvestInterest,
+        // Global Schedule keys omitted once [clearLegacyScheduleFields] runs.
+        if (_scheduleEnabled) 'scheduleEnabled': true,
+        if (_scheduleInterval != AgentScheduleInterval.hour1)
+          'scheduleInterval': _scheduleInterval.name,
+        if (_scheduleSymbols.isNotEmpty) 'scheduleSymbols': _scheduleSymbols,
+        if (!_scheduleUseInvestInterest) 'scheduleUseInvestInterest': false,
         if (_scheduleLastRunAt != null)
           'scheduleLastRunAt': _scheduleLastRunAt!.toUtc().toIso8601String(),
         if (_scheduleChatId != null) 'scheduleChatId': _scheduleChatId,
@@ -365,7 +458,7 @@ class AgentAppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Disables Schedule and drops the linked chat id (chat delete / clear all).
+  /// Disables Schedule and drops the linked chat id (legacy migration / tests).
   Future<void> stopScheduleForDeletedChat() async {
     _scheduleEnabled = false;
     _scheduleChatId = null;
@@ -375,6 +468,18 @@ class AgentAppSettings extends ChangeNotifier {
 
   Future<void> updateScheduleLastRunAt(DateTime at) async {
     _scheduleLastRunAt = at.toUtc();
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Clears global Schedule fields after seeding per-chat Schedule.
+  Future<void> clearLegacyScheduleFields() async {
+    _scheduleEnabled = false;
+    _scheduleInterval = AgentScheduleInterval.hour1;
+    _scheduleSymbols = const [];
+    _scheduleUseInvestInterest = true;
+    _scheduleLastRunAt = null;
+    _scheduleChatId = null;
     await _persist();
     notifyListeners();
   }

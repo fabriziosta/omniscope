@@ -197,7 +197,14 @@ class AppNotificationRepository extends ChangeNotifier {
   }
 
   bool _isDuplicate(AppNotification a, AppNotification b) {
-    if (a.roleId != b.roleId || a.kind != b.kind) return false;
+    if (a.kind != b.kind) return false;
+    // One active "new reply" alert per chat (refresh body on each append).
+    if (a.kind == AppNotificationKind.agentChatReply) {
+      final ac = a.chatId?.trim() ?? '';
+      final bc = b.chatId?.trim() ?? '';
+      return ac.isNotEmpty && ac == bc;
+    }
+    if (a.roleId != b.roleId) return false;
     if ((a.symbol ?? '') != (b.symbol ?? '')) return false;
     final pa = a.proposalId;
     final pb = b.proposalId;

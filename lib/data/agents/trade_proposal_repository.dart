@@ -34,6 +34,17 @@ class TradeProposalRepository extends ConfigListRepository<TradeProposal> {
 
   int get pendingActionableCount => pendingActionable.length;
 
+  /// Pending Confirm count for one chat (excludes holds).
+  int pendingActionableCountForChat(String chatId) {
+    final id = chatId.trim();
+    if (id.isEmpty) return 0;
+    var n = 0;
+    for (final p in pendingActionable) {
+      if (p.chatId == id) n++;
+    }
+    return n;
+  }
+
   TradeProposal? byId(String id) {
     for (final p in items) {
       if (p.id == id) return p;

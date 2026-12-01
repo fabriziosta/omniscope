@@ -4,15 +4,15 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../data/agents/agent_app_settings.dart';
+import '../data/agents/agent_chat_repository.dart';
+import '../data/agents/chat_schedule.dart';
 import '../features/agents/agent_schedule_coordinator.dart';
 import 'app_tooltip.dart';
 
-/// Schedule status chip for the linked schedule chat (header + list row).
+/// Schedule status chip for a chat with Schedule on (header + list row).
 ///
-/// Shows **Running…** while a batch is in flight, otherwise the next-run ETA
-/// (`Due now` / `Next in 12m`). Hidden when Schedule is off or [chatId] is not
-/// the linked schedule home chat.
+/// Shows `every 1h · Next in 12m` (or Due now / Running…). Hidden when
+/// Schedule is off for [chatId].
 class ScheduleStatusPill extends StatefulWidget {
   const ScheduleStatusPill({
     super.key,
@@ -44,24 +44,28 @@ class _ScheduleStatusPillState extends State<ScheduleStatusPill> {
 
   @override
   Widget build(BuildContext context) {
-    final app = context.watch<AgentAppSettings>();
-    if (!app.isScheduleChat(widget.chatId)) {
+    final thread = context.select(
+      (AgentChatRepository r) => r.threadFor(widget.chatId),
+    );
+    if (!thread.scheduleEnabled) {
       return const SizedBox.shrink();
     }
 
     final running = context.select<AgentScheduleCoordinator, bool>(
-      (c) => c.isInFlight,
+      (c) => c.isInFlightFor(widget.chatId),
     );
-    final label = running
-        ? 'Running…'
-        : (app.scheduleEtaLabel(DateTime.now().toUtc()) ?? 'Due now');
+    final now = DateTime.now().toUtc();
+    final label = ChatSchedule.pillLabel(thread, now, running: running);
+    final tooltip = ChatSchedule.tradeCheckTooltip(
+      thread,
+      now,
+      running: running,
+    );
 
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: AppTooltip(
-        message: running
-            ? 'Scheduled research is running'
-            : 'Next scheduled research run',
+        message: tooltip,
         child: ShadBadge.secondary(child: Text(label)),
       ),
     );

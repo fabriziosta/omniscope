@@ -28,6 +28,7 @@ import 'data/market/routing_market_data_client.dart';
 import 'data/market/yahoo_market_data_client.dart';
 import 'data/notifications/app_notification_repository.dart';
 import 'data/portfolio/portfolio_repository.dart';
+import 'data/portfolio/portfolio_settings_repository.dart';
 import 'data/settings/data_source_settings.dart';
 import 'data/settings/display_settings.dart';
 import 'data/settings/env_secrets_repository.dart';
@@ -60,6 +61,7 @@ Future<void> main() async {
   ]);
 
   final portfolio = PortfolioRepository(store: config);
+  final portfolioSettings = PortfolioSettingsRepository(store: config);
   final themeSettings = ThemeSettings(store: config);
   final displaySettings = DisplaySettings(store: config);
   final dataSourceSettings = DataSourceSettings(store: config);
@@ -77,6 +79,7 @@ Future<void> main() async {
   // Slice loads are in-memory after config — parallelize freely.
   await Future.wait([
     portfolio.load(),
+    portfolioSettings.load(),
     themeSettings.load(),
     displaySettings.load(),
     dataSourceSettings.load(),
@@ -172,8 +175,10 @@ Future<void> main() async {
     activity: agentActivity,
     notifications: appNotifications,
     cryptoRegistry: cryptoRegistry,
+    brokerRegistry: brokerRegistry,
     dataSources: dataSourceSettings,
     portfolio: portfolio,
+    portfolioSettings: portfolioSettings,
     favorites: favorites,
     secrets: envSecrets,
     llmRuntime: llmRuntime,
@@ -196,6 +201,9 @@ Future<void> main() async {
         ChangeNotifierProvider<EnvSecretsRepository>.value(value: envSecrets),
         ChangeNotifierProvider<FavoritesRepository>.value(value: favorites),
         ChangeNotifierProvider<PortfolioRepository>.value(value: portfolio),
+        ChangeNotifierProvider<PortfolioSettingsRepository>.value(
+          value: portfolioSettings,
+        ),
         ChangeNotifierProvider<AgentsRepository>.value(value: agents),
         ChangeNotifierProvider<LlmRuntimeSettings>.value(value: llmRuntime),
         ChangeNotifierProvider<LlmConnectionStatusStore>.value(

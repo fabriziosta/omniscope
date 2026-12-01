@@ -6,6 +6,7 @@ abstract final class AgentToolIds {
   static const getLiveBalances = 'getLiveBalances';
   static const getInvestInterest = 'getInvestInterest';
   static const getMandate = 'getMandate';
+  static const getPortfolioDiversification = 'getPortfolioDiversification';
   static const getAgentPnl = 'getAgentPnl';
   static const proposeInvestInterestDiff = 'proposeInvestInterestDiff';
   static const getAgentMemory = 'getAgentMemory';
@@ -23,6 +24,7 @@ abstract final class AgentToolIds {
     getLiveBalances,
     getInvestInterest,
     getMandate,
+    getPortfolioDiversification,
     getAgentPnl,
     proposeInvestInterestDiff,
     getAgentMemory,
@@ -75,6 +77,7 @@ class AgentToolRegistry {
     AgentToolIds.getHistory,
     AgentToolIds.getInvestInterest,
     AgentToolIds.getMandate,
+    AgentToolIds.getPortfolioDiversification,
     AgentToolIds.getAgentMemory,
     AgentToolIds.rememberFact,
     AgentToolIds.forgetFact,
@@ -110,6 +113,11 @@ class AgentToolRegistry {
     AgentToolDefinition(
       id: AgentToolIds.getMandate,
       shortDescription: 'This chat\'s Mandate goal, universe, and risk rails',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.getPortfolioDiversification,
+      shortDescription:
+          'Per-portfolio diversification caps (max position, min cash, max holdings)',
     ),
     AgentToolDefinition(
       id: AgentToolIds.getAgentPnl,
@@ -158,6 +166,7 @@ class AgentToolRegistry {
       AgentToolIds.getHistory,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -171,6 +180,7 @@ class AgentToolRegistry {
       AgentToolIds.getLiveBalances,
       AgentToolIds.getQuotes,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -185,6 +195,7 @@ class AgentToolRegistry {
       AgentToolIds.getQuotes,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentPnl,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
@@ -202,6 +213,7 @@ class AgentToolRegistry {
       AgentToolIds.getLiveBalances,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentPnl,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
@@ -217,6 +229,7 @@ class AgentToolRegistry {
       AgentToolIds.getHistory,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -230,6 +243,7 @@ class AgentToolRegistry {
       AgentToolIds.getHistory,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
+      AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,

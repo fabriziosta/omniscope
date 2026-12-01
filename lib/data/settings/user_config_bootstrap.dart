@@ -40,6 +40,8 @@ abstract final class UserConfigBootstrap {
       chats: chats,
       llmModels: llmModels,
     );
+    // Global → per-chat Schedule (also for already-v2 configs).
+    await chats.migrateGlobalScheduleIfNeeded(agentApp);
   }
 
   /// Re-read every config-backed repository after Import / path change.

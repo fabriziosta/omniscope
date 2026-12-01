@@ -45,15 +45,49 @@ class AgentLaunchActions {
       initialSymbol: initialSymbol,
     );
 
+    final sym = initialSymbol?.trim();
+    final owner = (sym != null && sym.isNotEmpty)
+        ? chats.chatOwningFocusSymbol(sym)
+        : null;
+
     String id;
+    var draftStarter = starterRoleId;
     final explicitId = chatId?.trim();
     if (explicitId != null && explicitId.isNotEmpty) {
       id = explicitId;
+      final explicit = chats.threadFor(id);
+      if (explicit.isHandsOff) {
+        draftStarter = null;
+        if (context.mounted) {
+          showAppToast(
+            context,
+            description:
+                'Hands-off chat (Autopilot + Schedule) — turn either off '
+                'in ⋯ to send.',
+          );
+        }
+      }
+    } else if (owner != null) {
+      // Focus symbols are exclusive: reuse the chat that already owns the asset.
+      id = owner.chatId;
+      await chats.touchChat(id);
+      if (owner.isHandsOff) {
+        draftStarter = null;
+        if (context.mounted) {
+          showAppToast(
+            context,
+            description:
+                'That symbol is in a hands-off chat (Autopilot + Schedule). '
+                'Turn either off in ⋯ to send prompts.',
+          );
+        }
+      }
     } else {
       final reusable = resolvedTitle == null
           ? null
           : chats.emptyChatWithTitle(resolvedTitle);
-      if (reusable != null) {
+      // Skip hands-off empties — user prompts are locked there.
+      if (reusable != null && !reusable.isHandsOff) {
         id = reusable.chatId;
         await chats.touchChat(id);
       } else {
@@ -61,8 +95,8 @@ class AgentLaunchActions {
       }
     }
 
-    final sym = initialSymbol?.trim();
-    if (sym != null && sym.isNotEmpty) {
+    // Pin only when the symbol is free; never steal from another chat.
+    if (sym != null && sym.isNotEmpty && owner == null) {
       await chats.pinFocusSymbols(id, [sym]);
     }
 
@@ -70,10 +104,10 @@ class AgentLaunchActions {
     // use [context] after this — popping may unmount the calling route.
     shellNav.goToAgentChat(
       chatId: id,
-      starterRoleId: starterRoleId,
+      starterRoleId: draftStarter,
       symbol: initialSymbol,
       initialExchangeId: initialExchangeId,
-      autoRun: autoRun,
+      autoRun: draftStarter == null ? false : autoRun,
       initialSide: side,
       initialQuantity: quantity,
     );

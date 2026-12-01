@@ -14,6 +14,7 @@ abstract final class UserConfigKeys {
   static const agentActivity = 'agentActivity';
   static const notifications = 'notifications';
   static const paperPortfolio = 'paperPortfolio';
+  static const portfolioSettings = 'portfolioSettings';
   static const favorites = 'favorites';
   static const mandate = 'mandate';
   static const investInterestProposals = 'investInterestProposals';

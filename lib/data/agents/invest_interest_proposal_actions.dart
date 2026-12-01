@@ -65,6 +65,9 @@ class InvestInterestProposalActions {
           clearApplyError: true,
         ),
       );
+      final summary = autopilot
+          ? 'Autopilot applied invest interest · ${proposal.summaryLabel}'
+          : 'Confirmed invest interest · ${proposal.summaryLabel}';
       await _activity.add(
         AgentActivityEvent(
           id: AgentActivityEvent.newId(),
@@ -79,6 +82,7 @@ class InvestInterestProposalActions {
               : 'Confirmed invest interest · ${proposal.summaryLabel}',
         ),
       );
+      await _appendChatOperation(proposal, summary);
       return null;
     } catch (e) {
       final err = e.toString();
@@ -97,6 +101,10 @@ class InvestInterestProposalActions {
           proposalId: proposal.id,
           summary: err,
         ),
+      );
+      await _appendChatOperation(
+        proposal,
+        'Failed invest interest · ${proposal.summaryLabel} · $err',
       );
       return err;
     }
@@ -121,7 +129,24 @@ class InvestInterestProposalActions {
         summary: 'Dismissed invest interest · ${proposal.summaryLabel}',
       ),
     );
+    await _appendChatOperation(
+      proposal,
+      'Dismissed invest interest · ${proposal.summaryLabel}',
+    );
     return null;
+  }
+
+  Future<void> _appendChatOperation(
+    InvestInterestProposal proposal,
+    String content,
+  ) async {
+    final chatId = proposal.chatId?.trim();
+    if (chatId == null || chatId.isEmpty) return;
+    await _chats?.appendOperation(
+      chatId: chatId,
+      content: content,
+      proposalIds: [proposal.id],
+    );
   }
 
   /// True when Autopilot may auto-apply: investigation II roles, add-only.

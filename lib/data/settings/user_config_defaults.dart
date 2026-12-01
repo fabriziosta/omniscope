@@ -95,13 +95,9 @@ abstract final class UserConfigDefaults {
       'overrides': <dynamic>[],
       'autopilotEnabled': false,
       'autopilotMaxOpenProposals': 3,
-      'scheduleEnabled': false,
-      'scheduleInterval': 'hour1',
-      'scheduleSymbols': <String>[],
-      'scheduleUseInvestInterest': true,
-      // scheduleChatId omitted until Schedule is enabled (null = no linked chat).
-      // Mood / autopilotExchangeId moved to per-chat agentSettings
-      // (legacy keys still migrate once; specialty disable is retired).
+      // Global Schedule keys removed — Schedule is per chat (legacy keys
+      // still migrate once via migrateGlobalScheduleIfNeeded).
+      // Mood / autopilotExchangeId moved to per-chat agentSettings.
     },
     UserConfigKeys.agentChats: {
       'threads': <dynamic>[],
@@ -125,6 +121,15 @@ abstract final class UserConfigDefaults {
       'cash': PortfolioState.defaultStartingCash,
       'holdings': <dynamic>[],
       'startingCash': PortfolioState.defaultStartingCash,
+    },
+    UserConfigKeys.portfolioSettings: {
+      'byPortfolioId': <String, dynamic>{
+        'practice': {
+          'maxSinglePositionWeightPct': 25,
+          'minCashWeightPct': 5,
+          'maxHoldingsCount': 15,
+        },
+      },
     },
     UserConfigKeys.favorites: {
       'symbols': <String>[],

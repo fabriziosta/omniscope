@@ -4,11 +4,13 @@ import 'package:omniscope/data/agents/agent_activity_repository.dart';
 import 'package:omniscope/data/agents/agent_app_settings.dart';
 import 'package:omniscope/data/agents/agent_chat_repository.dart';
 import 'package:omniscope/data/agents/chat_agent_settings.dart';
+import 'package:omniscope/data/agents/chat_models.dart';
 import 'package:omniscope/data/agents/trade_proposal.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/portfolio/portfolio_catalog.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/mandate_settings.dart';
 import 'package:omniscope/data/trading/broker_exchange_registry.dart';
@@ -48,6 +50,8 @@ void main() {
     await dataSources.load();
     final portfolio = PortfolioRepository(store: store);
     await portfolio.load();
+    final portfolioSettings = PortfolioSettingsRepository(store: store);
+    await portfolioSettings.load();
     final market = FakeMarketDataClient(basePrice: 100);
     final executor = RoutingTradeExecutor(
       cryptoRegistry: const CryptoExchangeRegistry([]),
@@ -63,6 +67,9 @@ void main() {
       tradeExecutor: executor,
       marketData: market,
       portfolio: portfolio,
+      portfolioSettings: portfolioSettings,
+      cryptoRegistry: const CryptoExchangeRegistry([]),
+      brokerRegistry: BrokerExchangeRegistry.empty,
       chats: chats,
     );
     return (
@@ -113,6 +120,100 @@ void main() {
       h.activity.events.any((e) => e.kind == AgentActivityKind.orderAck),
       isTrue,
     );
+    final ops = h.chats
+        .threadFor(h.chatId)
+        .messages
+        .where((m) => m.isOperation)
+        .map((m) => m.content)
+        .toList();
+    expect(ops.any((c) => c.startsWith('Confirmed Buy')), isTrue);
+    expect(ops.any((c) => c.startsWith('Filled Buy')), isTrue);
+  });
+
+  test('dismiss appends an in-chat operation row', () async {
+    final h = await harness();
+    final proposal = TradeProposal(
+      id: 'tp_dismiss_ops',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'VEA',
+      side: TradeProposalSide.buy,
+      quantity: 1,
+      rationale: 'test',
+      riskApproved: false,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+      chatId: h.chatId,
+    );
+    await h.proposals.upsert(proposal);
+    final err = await h.actions.dismiss(proposal.id);
+    expect(err, isNull);
+    final ops = h.chats
+        .threadFor(h.chatId)
+        .messages
+        .where((m) => m.isOperation)
+        .map((m) => m.content)
+        .toList();
+    expect(ops, isNotEmpty);
+    expect(ops.any((c) => c.startsWith('Dismissed Buy')), isTrue);
+  });
+
+  test('confirm rejects when another chat owns the focus symbol', () async {
+    final h = await harness();
+    final owner = await h.chats.createChat(title: 'Owns AAPL');
+    await h.chats.pinFocusSymbols(owner.chatId, ['AAPL']);
+
+    final proposal = TradeProposal(
+      id: 'tp_focus_owned',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'AAPL',
+      side: TradeProposalSide.buy,
+      quantity: 1,
+      rationale: 'test',
+      riskApproved: true,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+      chatId: h.chatId,
+    );
+    await h.proposals.upsert(proposal);
+
+    final err = await h.actions.confirm(
+      proposal.id,
+      targetPortfolioId: PortfolioDescriptor.practiceId,
+    );
+    expect(err, contains('belongs to chat'));
+    expect(err, contains('Owns AAPL'));
+    expect(
+      h.proposals.byId(proposal.id)!.status,
+      TradeProposalStatus.pending,
+    );
+  });
+
+  test('confirm auto-pins unowned symbol onto proposing chat', () async {
+    final h = await harness();
+    expect(h.chats.chatOwningFocusSymbol('MSFT'), isNull);
+    final proposal = TradeProposal(
+      id: 'tp_focus_claim',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'MSFT',
+      side: TradeProposalSide.buy,
+      quantity: 1,
+      rationale: 'test',
+      riskApproved: true,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+      chatId: h.chatId,
+    );
+    await h.proposals.upsert(proposal);
+
+    final err = await h.actions.confirm(
+      proposal.id,
+      targetPortfolioId: PortfolioDescriptor.practiceId,
+    );
+    expect(err, isNull);
+    expect(h.chats.chatOwningFocusSymbol('MSFT')!.chatId, h.chatId);
   });
 
   test('confirm enforces max notional', () async {

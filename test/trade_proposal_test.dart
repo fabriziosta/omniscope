@@ -55,6 +55,29 @@ Desk note: buy a little.
       expect(TradeProposal.fromJson(proposal.toJson()).chatId, 'c_trade_1');
     });
 
+    test('extracts multiple fenced trade blocks and dedupes symbol+side', () {
+      const text = '''
+Basket plan.
+
+```json
+{"ticker":"SPY","action":"buy","quantity":1,"rationale":"broad","risk_approved":true}
+```
+
+```json
+{"ticker":"AGG","action":"buy","quantity":2,"rationale":"bonds","risk_approved":true}
+```
+
+```json
+{"ticker":"SPY","action":"buy","quantity":9,"rationale":"dup","risk_approved":true}
+```
+''';
+      final maps = TradeProposalParser.extractAllJsonMaps(text);
+      expect(maps, hasLength(2));
+      expect(maps[0]['ticker'], 'SPY');
+      expect(maps[0]['quantity'], 1);
+      expect(maps[1]['ticker'], 'AGG');
+    });
+
     test('parses string fractional quantity from LLM JSON', () {
       final proposal = TradeProposal.fromLlmJson(
         {
@@ -85,6 +108,28 @@ Desk note: buy a little.
       );
       expect(proposal.side, TradeProposalSide.hold);
       expect(proposal.isActionable, isFalse);
+      expect(proposal.isPendingHold, isTrue);
+      expect(proposal.isPendingConfirmable, isFalse);
+      expect(proposal.riskOrHoldLabel, 'On hold');
+      expect(proposal.activityStatusLabel, 'On hold');
+    });
+
+    test('pending buy without risk approval needs Confirm copy', () {
+      final proposal = TradeProposal.fromLlmJson(
+        {
+          'ticker': 'SPY',
+          'action': 'buy',
+          'quantity': 2,
+          'rationale': 'starter',
+          'risk_approved': false,
+        },
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+      );
+      expect(proposal.isActionable, isFalse);
+      expect(proposal.isPendingConfirmable, isTrue);
+      expect(proposal.riskOrHoldLabel, 'Needs Confirm — not risk-approved');
+      expect(proposal.activityStatusLabel, 'Needs confirmation');
     });
   });
 
@@ -616,6 +661,104 @@ Desk note: buy a little.
       final stored = proposals.byId(ok.proposal!.id)!;
       expect(stored.status, TradeProposalStatus.executed);
       expect(stored.autopilot, isTrue);
+    });
+
+    test('Autopilot fills risk-approved buys even when holds are in the batch',
+        () async {
+      final store = await memoryConfig();
+      final roles = await AgentRoleCatalog.load();
+      final agents = AgentsRepository(store: store, roleCatalog: roles);
+      await agents.load(roleCatalog: roles);
+      final chats = AgentChatRepository(store: store);
+      await chats.load();
+      final proposals = TradeProposalRepository(store: store);
+      await proposals.load();
+      final activity = AgentActivityRepository(store: store);
+      await activity.load();
+      final dataSources = DataSourceSettings(store: store);
+      await dataSources.load();
+      final portfolio = PortfolioRepository(store: store);
+      await portfolio.load();
+      final market = FakeMarketDataClient(basePrice: 100);
+      final executor = RoutingTradeExecutor(
+        cryptoRegistry: const CryptoExchangeRegistry([]),
+        brokerRegistry: BrokerExchangeRegistry.empty,
+        dataSources: dataSources,
+        portfolio: portfolio,
+        marketData: market,
+      );
+      final harness = await buildAgentChatController(
+        store: store,
+        agents: agents,
+        chats: chats,
+        marketData: market,
+        tradeExecutor: executor,
+        proposals: proposals,
+        activity: activity,
+        cryptoRegistry: const CryptoExchangeRegistry([]),
+        dataSources: dataSources,
+        portfolio: portfolio,
+        delegatedTradeJsonListFor: (_) => [
+          {
+            'ticker': 'SPY',
+            'action': 'buy',
+            'quantity': 1,
+            'rationale': 'core',
+            'risk_approved': true,
+          },
+          {
+            'ticker': 'VEA',
+            'action': 'buy',
+            'quantity': 2,
+            'rationale': 'intl',
+            'risk_approved': true,
+          },
+          {
+            'ticker': 'AGG',
+            'action': 'buy',
+            'quantity': 3,
+            'rationale': 'bonds',
+            'risk_approved': true,
+          },
+          {
+            'ticker': 'XLK',
+            'action': 'hold',
+            'quantity': 1,
+            'rationale': 'wait',
+            'risk_approved': false,
+          },
+          {
+            'ticker': 'JNJ',
+            'action': 'hold',
+            'quantity': 1,
+            'rationale': 'wait',
+            'risk_approved': false,
+          },
+          {
+            'ticker': 'BRK-B',
+            'action': 'hold',
+            'quantity': 1,
+            'rationale': 'wait',
+            'risk_approved': false,
+          },
+        ],
+      );
+      await chats.setAutopilotEnabled(harness.chatId, enabled: true);
+
+      final result = await harness.controller.sendRun(symbol: 'SPY');
+      expect(result, isA<AgentChatSendOk>());
+      final ok = result as AgentChatSendOk;
+      expect(ok.proposals, hasLength(6));
+      final bySymbol = {
+        for (final p in ok.proposals) p.symbol: proposals.byId(p.id)!,
+      };
+      expect(bySymbol['SPY']!.status, TradeProposalStatus.executed);
+      expect(bySymbol['VEA']!.status, TradeProposalStatus.executed);
+      expect(bySymbol['AGG']!.status, TradeProposalStatus.executed);
+      expect(bySymbol['XLK']!.status, TradeProposalStatus.pending);
+      expect(bySymbol['JNJ']!.status, TradeProposalStatus.pending);
+      expect(bySymbol['BRK-B']!.status, TradeProposalStatus.pending);
+      expect(portfolio.state.holdings, isNotEmpty);
     });
   });
 

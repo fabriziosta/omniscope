@@ -2,9 +2,11 @@ import 'package:genkit/genkit.dart';
 
 import '../../market/market_data_client.dart';
 import '../../portfolio/models.dart';
+import '../../portfolio/portfolio_diversification_settings.dart';
 import '../../settings/mandate_settings.dart';
 import '../../venues/live_venue_capabilities.dart';
 import '../agent_memory.dart';
+import '../chat_models.dart';
 import '../models.dart';
 import '../trade_proposal.dart';
 import 'agent_tool_registry.dart';
@@ -32,7 +34,11 @@ typedef ForgetFactFn = Future<bool> Function(String idOrText);
 typedef GetAgentFleetStatusFn = String Function();
 
 /// Pin symbols onto this chat's focus list (applies immediately).
-typedef PinChatSymbolsFn = Future<List<String>> Function(List<String> symbols);
+///
+/// Returns the resulting focus list plus any exclusivity conflicts.
+typedef PinChatSymbolsFn = Future<FocusSymbolPinResult> Function(
+  List<String> symbols,
+);
 
 /// Unpin symbols from this chat's focus list (applies immediately).
 typedef UnpinChatSymbolsFn = Future<List<String>> Function(
@@ -49,6 +55,8 @@ class OmniscopeAgentToolDeps {
     this.investInterestSymbols = const [],
     this.focusSymbols = const [],
     this.mandate,
+    this.diversificationForPortfolio,
+    this.preferredPortfolioId,
     this.answerMood = AgentAnswerMood.plain,
     this.answerMoodNote,
     this.autopilotEnabled = false,
@@ -77,6 +85,13 @@ class OmniscopeAgentToolDeps {
 
   /// This chat's investment policy (goal, universe, risk rails).
   final ChatMandate? mandate;
+
+  /// Resolve diversification caps for a portfolio id (practice / venue).
+  final PortfolioDiversificationSettings Function(String portfolioId)?
+      diversificationForPortfolio;
+
+  /// Preferred Autopilot / Confirm portfolio id for this chat when known.
+  final String? preferredPortfolioId;
 
   /// Per-chat answer mood (delivery style).
   final AgentAnswerMood answerMood;

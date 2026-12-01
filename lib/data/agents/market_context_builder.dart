@@ -2,6 +2,7 @@ import '../../core/formatting.dart';
 import '../market/market_data_client.dart';
 import '../market/models.dart';
 import '../portfolio/models.dart';
+import '../portfolio/portfolio_allocation.dart';
 import '../portfolio/portfolio_catalog.dart';
 import '../venues/exchange_portfolio.dart';
 import '../venues/live_venue_capabilities.dart';
@@ -268,6 +269,12 @@ class MarketContextBuilder {
         '${snapshot.currency.isNotEmpty ? ' ${snapshot.currency}' : ''}',
       );
     }
+    final allocation = PortfolioAllocation.fromLive(snapshot);
+    if (allocation.totalValue > 0) {
+      buf.writeln(
+        '- Cash weight (approx): ${formatPercent(allocation.cashWeight)}',
+      );
+    }
     final hint = symbolHint?.trim().toUpperCase();
     final base = hint != null && hint.contains('_')
         ? hint.split('_').first
@@ -275,17 +282,24 @@ class MarketContextBuilder {
     final limit = listAllBalances ? 24 : 12;
     var listed = 0;
 
+    String lineFor(ExchangeBalance bal) {
+      final asset = bal.asset.trim().toUpperCase();
+      final weight = allocation.totalValue > 0
+          ? allocation.weightFor(asset)
+          : null;
+      return '- ${bal.asset}: qty ${bal.quantity}'
+          '${bal.available != null ? ' (avail ${bal.available})' : ''}'
+          '${bal.marketValue != null ? ', value ${formatMoney(bal.marketValue)}' : ''}'
+          '${weight != null ? ' (${formatPercent(weight)})' : ''}';
+    }
+
     if (listAllBalances) {
       if (base != null && base.isNotEmpty) {
         buf.writeln('- Focus asset hint: $base');
       }
       for (final bal in snapshot.balances) {
         if (listed >= limit) break;
-        buf.writeln(
-          '- ${bal.asset}: qty ${bal.quantity}'
-          '${bal.available != null ? ' (avail ${bal.available})' : ''}'
-          '${bal.marketValue != null ? ', value ${formatMoney(bal.marketValue)}' : ''}',
-        );
+        buf.writeln(lineFor(bal));
         listed++;
       }
       if (listed == 0) {
@@ -302,19 +316,12 @@ class MarketContextBuilder {
           bal.asset.toUpperCase() != snapshot.currency.toUpperCase()) {
         continue;
       }
-      buf.writeln(
-        '- ${bal.asset}: qty ${bal.quantity}'
-        '${bal.available != null ? ' (avail ${bal.available})' : ''}'
-        '${bal.marketValue != null ? ', value ${formatMoney(bal.marketValue)}' : ''}',
-      );
+      buf.writeln(lineFor(bal));
       listed++;
     }
     if (listed == 0) {
       for (final bal in snapshot.balances.take(8)) {
-        buf.writeln(
-          '- ${bal.asset}: qty ${bal.quantity}'
-          '${bal.marketValue != null ? ', value ${formatMoney(bal.marketValue)}' : ''}',
-        );
+        buf.writeln(lineFor(bal));
       }
     }
     return buf.toString().trimRight();

@@ -88,6 +88,56 @@ void main() {
       expect(repo.items, isEmpty);
     });
 
+    test('agentChatReply coalesces per chatId', () async {
+      final store = await memoryConfig();
+      final repo = AppNotificationRepository(store: store);
+      await repo.load();
+
+      await repo.enqueue(
+        AppNotification(
+          id: 'r1',
+          kind: AppNotificationKind.agentChatReply,
+          roleId: 'orchestrator',
+          createdAt: DateTime.utc(2026, 7, 1, 10),
+          title: 'New reply · Alpha',
+          body: 'First',
+          chatId: 'c_a',
+        ),
+      );
+      await repo.enqueue(
+        AppNotification(
+          id: 'r2',
+          kind: AppNotificationKind.agentChatReply,
+          roleId: 'orchestrator',
+          createdAt: DateTime.utc(2026, 7, 1, 11),
+          title: 'New reply · Alpha',
+          body: 'Second',
+          chatId: 'c_a',
+        ),
+      );
+      await repo.enqueue(
+        AppNotification(
+          id: 'r3',
+          kind: AppNotificationKind.agentChatReply,
+          roleId: 'orchestrator',
+          createdAt: DateTime.utc(2026, 7, 1, 12),
+          title: 'New reply · Beta',
+          body: 'Other chat',
+          chatId: 'c_b',
+        ),
+      );
+
+      expect(repo.active, hasLength(2));
+      expect(
+        repo.active.map((n) => n.chatId).toSet(),
+        {'c_a', 'c_b'},
+      );
+      expect(
+        repo.active.firstWhere((n) => n.chatId == 'c_a').body,
+        'Second',
+      );
+    });
+
     test('sticky configure-Agents reminder stays unread and undismissable',
         () async {
       final store = await memoryConfig();

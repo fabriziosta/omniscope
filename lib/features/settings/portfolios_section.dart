@@ -14,6 +14,7 @@ import '../../widgets/agent_launch_button.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
 import 'portfolio_actions.dart';
+import 'portfolio_diversification_editor.dart';
 import 'settings_option_tiles.dart';
 
 class PortfoliosSectionBody extends StatefulWidget {
@@ -177,12 +178,18 @@ class _PortfoliosSectionBodyState extends State<PortfoliosSectionBody> {
           ),
         ),
         const SizedBox(height: 28),
+        PortfolioDiversificationEditor(
+          portfolioId: PortfolioDescriptor.practiceId,
+          subsectionKey: widget.subsectionKeys?['diversification'],
+        ),
+        const SizedBox(height: 28),
         SettingsSubsectionLabel(
           'Live portfolios',
           key: widget.subsectionKeys?['livePortfolios'],
           description:
               'Read-only balances from connected exchanges. '
-              'Credentials are managed under Data sources.',
+              'Credentials are managed under Data sources. '
+              'Set diversification caps per venue below.',
         ),
         const SizedBox(height: 12),
         if (liveDescriptors.isEmpty)
@@ -209,47 +216,54 @@ class _PortfoliosSectionBodyState extends State<PortfoliosSectionBody> {
                     (creds.hasApiKey ||
                         creds.hasApiSecret ||
                         creds.hasApiToken);
-                return SettingsConnectionCard(
-                  title: desc.displayName,
-                  subtitle: _liveStatusSubtitle(
-                    ready: ready,
-                    hasPartialCreds: partial,
-                  ),
-                  icon: LucideIcons.landmark,
-                  trailing: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const AppTooltip(
-                        message: 'Live — read-only exchange balances',
-                        wrapDetector: true,
-                        child: ShadBadge(
-                          child: Text('Live'),
-                        ),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SettingsConnectionCard(
+                      title: desc.displayName,
+                      subtitle: _liveStatusSubtitle(
+                        ready: ready,
+                        hasPartialCreds: partial,
                       ),
-                      if (ready) ...[
-                        AgentLaunchButton(
-                          exchangeId: desc.id,
-                          intent: AgentLaunchIntent.explainLive,
-                          outline: true,
-                          label: 'Balances',
-                        ),
-                        AgentLaunchButton(
-                          exchangeId: desc.id,
-                          intent: AgentLaunchIntent.explainPortfolio,
-                          outline: true,
-                          label: 'Allocation',
-                        ),
-                      ],
-                      if (!ready && widget.onOpenDataSources != null)
-                        ShadButton.outline(
-                          size: ShadButtonSize.sm,
-                          onPressed: widget.onOpenDataSources,
-                          child: const Text('Data sources'),
-                        ),
-                    ],
-                  ),
+                      icon: LucideIcons.landmark,
+                      trailing: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const AppTooltip(
+                            message: 'Live — read-only exchange balances',
+                            wrapDetector: true,
+                            child: ShadBadge(
+                              child: Text('Live'),
+                            ),
+                          ),
+                          if (ready) ...[
+                            AgentLaunchButton(
+                              exchangeId: desc.id,
+                              intent: AgentLaunchIntent.explainLive,
+                              outline: true,
+                              label: 'Balances',
+                            ),
+                            AgentLaunchButton(
+                              exchangeId: desc.id,
+                              intent: AgentLaunchIntent.explainPortfolio,
+                              outline: true,
+                              label: 'Allocation',
+                            ),
+                          ],
+                          if (!ready && widget.onOpenDataSources != null)
+                            ShadButton.outline(
+                              size: ShadButtonSize.sm,
+                              onPressed: widget.onOpenDataSources,
+                              child: const Text('Data sources'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    PortfolioDiversificationEditor(portfolioId: desc.id),
+                  ],
                 );
               },
             ),

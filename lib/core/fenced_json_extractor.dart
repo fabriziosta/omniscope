@@ -12,24 +12,38 @@ abstract final class FencedJsonExtractor {
     String content,
     bool Function(Map<String, dynamic> json) isMatch,
   ) {
-    final fenced = _fencedJson.firstMatch(content);
-    final candidates = <String>[
-      if (fenced != null) fenced.group(1)!,
-      content.trim(),
-    ];
+    final all = extractAllJsonMaps(content, isMatch);
+    if (all.isNotEmpty) return all.first;
+    return null;
+  }
 
-    for (final raw in candidates) {
+  /// All fenced objects that pass [isMatch], in document order.
+  ///
+  /// Falls back to a single bare / brace-sliced object when no fences match.
+  static List<Map<String, dynamic>> extractAllJsonMaps(
+    String content,
+    bool Function(Map<String, dynamic> json) isMatch,
+  ) {
+    final matches = <Map<String, dynamic>>[];
+    for (final m in _fencedJson.allMatches(content)) {
+      final raw = m.group(1);
+      if (raw == null) continue;
       final parsed = tryDecodeObject(raw);
-      if (parsed != null && isMatch(parsed)) return parsed;
+      if (parsed != null && isMatch(parsed)) matches.add(parsed);
     }
+    if (matches.isNotEmpty) return matches;
+
+    final trimmed = content.trim();
+    final whole = tryDecodeObject(trimmed);
+    if (whole != null && isMatch(whole)) return [whole];
 
     final start = content.indexOf('{');
     final end = content.lastIndexOf('}');
     if (start >= 0 && end > start) {
       final parsed = tryDecodeObject(content.substring(start, end + 1));
-      if (parsed != null && isMatch(parsed)) return parsed;
+      if (parsed != null && isMatch(parsed)) return [parsed];
     }
-    return null;
+    return const [];
   }
 
   static Map<String, dynamic>? tryDecodeObject(String raw) {

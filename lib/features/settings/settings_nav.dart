@@ -38,7 +38,7 @@ extension SettingsNavSectionX on SettingsNavSection {
         SettingsNavSection.dataSources =>
           'Market providers, crypto venues, credentials',
         SettingsNavSection.portfolios =>
-          'Practice cash and live connections',
+          'Practice cash, diversification, live connections',
         SettingsNavSection.agents =>
           'LLM keys, models, shared memory, and Schedule',
         SettingsNavSection.dataAndPrivacy => 'Config path and backup',
@@ -75,6 +75,10 @@ extension SettingsNavSectionX on SettingsNavSection {
             SettingsNavSubsection(
               id: 'resetPractice',
               title: 'Reset practice holdings',
+            ),
+            SettingsNavSubsection(
+              id: 'diversification',
+              title: 'Diversification',
             ),
             SettingsNavSubsection(
               id: 'livePortfolios',

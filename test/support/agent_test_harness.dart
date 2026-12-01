@@ -11,6 +11,7 @@ import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
 import 'package:omniscope/data/settings/favorites_repository.dart';
@@ -72,14 +73,21 @@ Future<({
   required CryptoExchangeRegistry cryptoRegistry,
   required DataSourceSettings dataSources,
   required PortfolioRepository portfolio,
+  PortfolioSettingsRepository? portfolioSettings,
   GenkitAgentRunner? agentRunner,
   FavoritesRepository? favorites,
   AgentMemoryRepository? agentMemory,
   InvestInterestProposalRepository? investInterestProposals,
   String reply = 'Test agent reply.',
   Map<String, dynamic>? Function(String lastUser)? delegatedTradeJsonFor,
+  List<Map<String, dynamic>> Function(String lastUser)?
+      delegatedTradeJsonListFor,
 }) async {
   final seeded = await seedLlmStack(store);
+  final settings = portfolioSettings ?? PortfolioSettingsRepository(store: store);
+  if (!settings.isReady) {
+    await settings.load();
+  }
 
   final chat = await chats.createChat(title: 'Test');
   final controller = AgentChatController(
@@ -91,6 +99,7 @@ Future<({
         fakeGenkitAgentRunner(
           reply: reply,
           delegatedTradeJsonFor: delegatedTradeJsonFor,
+          delegatedTradeJsonListFor: delegatedTradeJsonListFor,
         ),
     tradeExecutor: tradeExecutor,
     proposals: proposals,
@@ -98,6 +107,7 @@ Future<({
     cryptoRegistry: cryptoRegistry,
     dataSources: dataSources,
     portfolio: portfolio,
+    portfolioSettings: settings,
     secrets: seeded.secrets,
     llmRuntime: seeded.llmRuntime,
     appSettings: seeded.appSettings,

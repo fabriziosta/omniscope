@@ -2,15 +2,24 @@
 
 Omniscope helps you **learn investing and manage personal finance** — browse markets, watch prices, practice with a local paper portfolio, and chat with optional AI helpers. Runs on **Linux**, **Windows**, **Android**, **iOS**, **macOS**, and **Web**. No accounts.
 
-![Omniscope Markets — Favorites, Indices, ETFs, and Stocks](docs/screenshots/markets.png)
+![Omniscope Markets — Favorites, Invest interest, Indices, ETFs, Stocks, and crypto](docs/screenshots/markets.png)
+
+![Omniscope Portfolio — Practice paper trading and Live balances](docs/screenshots/portfolio.png)
+
+![Omniscope Agents — on-device chat with Confirm gates](docs/screenshots/agents.png)
+
+![Omniscope Activity — alerts, pending proposals, and history](docs/screenshots/activity.png)
+
+![Omniscope Settings — appearance, data sources, and Agents](docs/screenshots/settings.png)
 
 ## Features
 
-- **Markets** — Favorites, Indices, ETFs, Stocks, and enabled crypto exchanges (Spot pairs); star symbols; search curated tickers by name and open asset detail
+- **Markets** — Favorites, Invest interest, Indices, ETFs, Stocks, and enabled crypto exchanges (Spot pairs); star symbols; search curated tickers by name and open asset detail
 - **Asset detail** — price, day change, short overview (default symbols), 1M / 3M / 1Y chart, agent Trade check / Review (no manual Buy/Sell), plus research links in your browser
-- **Portfolio** — practice paper trading (default $10,000 starting cash, configurable, local holdings, P&L, reset) plus **Live** balances when credentials are set (Crypto.com, Alpaca, …)
+- **Portfolio** — practice paper trading (default $10,000 starting cash, configurable, local holdings, P&L, reset, allocation pie) plus **Live** balances when credentials are set (Crypto.com, Alpaca, …). Settings → Portfolios sets per-book diversification caps (max position / min cash / max holdings) that Autopilot enforces and agents follow
 - **Agents** — connect AI helpers with your own API key and model; chat stays on device; trading roles can Confirm into Practice or a live exchange
-- **Settings** — appearance, data sources & credentials, practice cash, Agents (LLM keys Save/Test; shared memory & Schedule; expired keys are flagged, never auto-deleted), data & privacy (path/backup), and About
+- **Activity** — alerts, pending Confirm proposals, and a history of agent operations
+- **Settings** — appearance, data sources & credentials, practice cash, Agents (LLM keys Save/Test; shared memory; Schedule is per chat; expired keys are flagged, never auto-deleted), data & privacy (path/backup), and About
 - **No accounts** — everything stays on device in one `omniscope.json` config (Web: browser storage + import/export)
 
 ## Quick start

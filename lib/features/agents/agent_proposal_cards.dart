@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../core/brand_colors.dart';
+import '../../core/formatting.dart';
 import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/trade_proposal.dart';
 import '../../data/trading/trade_executor.dart';
@@ -38,9 +39,15 @@ class TradeProposalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final riskColor = proposal.riskApproved
+    final riskColor = proposal.riskOrHoldApprovedStyle
         ? BrandColors.gainOf(context)
-        : BrandColors.lossOf(context);
+        : (proposal.side == TradeProposalSide.hold
+            ? theme.colorScheme.mutedForeground
+            : BrandColors.lossOf(context));
+    final createdLabel = formatRelativeTime(proposal.createdAt);
+    final filledLabel = proposal.filledAt != null
+        ? formatRelativeTime(proposal.filledAt!)
+        : null;
 
     return ProposalCardShell(
       child: Column(
@@ -57,9 +64,16 @@ class TradeProposalCard extends StatelessWidget {
             '${proposal.autopilot ? ' · Autopilot' : ''}',
             style: theme.textTheme.muted,
           ),
+          const SizedBox(height: 4),
+          Text(
+            filledLabel != null
+                ? 'Created $createdLabel · Filled $filledLabel'
+                : 'Created $createdLabel',
+            style: theme.textTheme.muted.copyWith(fontSize: 11),
+          ),
           const SizedBox(height: 6),
           Text(
-            proposal.riskApproved ? 'Risk approved' : 'Risk veto',
+            proposal.riskOrHoldLabel,
             style: theme.textTheme.small.copyWith(
               color: riskColor,
               fontWeight: FontWeight.w600,
@@ -68,6 +82,31 @@ class TradeProposalCard extends StatelessWidget {
           if (proposal.rationale.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(proposal.rationale, style: theme.textTheme.small),
+          ],
+          if (proposal.fillPrice != null ||
+              proposal.fillNotional != null ||
+              proposal.realizedPnl != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              [
+                if (proposal.fillPrice != null)
+                  'Fill ${formatMoney(proposal.fillPrice)}',
+                if (proposal.fillNotional != null)
+                  'Notional ${formatMoney(proposal.fillNotional)}',
+                if (proposal.realizedPnl != null)
+                  'P&L ${formatSignedMoney(proposal.realizedPnl)}',
+              ].join(' · '),
+              style: theme.textTheme.small.copyWith(
+                color: proposal.realizedPnl == null
+                    ? null
+                    : (proposal.realizedPnl! >= 0
+                        ? BrandColors.gainOf(context)
+                        : BrandColors.lossOf(context)),
+                fontWeight: proposal.realizedPnl != null
+                    ? FontWeight.w600
+                    : FontWeight.w400,
+              ),
+            ),
           ],
           if (proposal.executionError != null) ...[
             const SizedBox(height: 6),
@@ -116,6 +155,7 @@ class InvestInterestProposalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
+    final createdLabel = formatRelativeTime(proposal.createdAt);
 
     return ProposalCardShell(
       child: Column(
@@ -126,6 +166,11 @@ class InvestInterestProposalCard extends StatelessWidget {
           Text(
             'Invest interest · ${proposal.status.label}',
             style: theme.textTheme.muted,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Created $createdLabel',
+            style: theme.textTheme.muted.copyWith(fontSize: 11),
           ),
           if (onConfirm != null) ...[
             const SizedBox(height: 4),

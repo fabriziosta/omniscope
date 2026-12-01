@@ -192,10 +192,10 @@ class ProposalDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final riskColor = proposal.riskApproved
+    final riskColor = proposal.riskOrHoldApprovedStyle
         ? BrandColors.gainOf(context)
         : BrandColors.lossOf(context);
-    final pending = proposal.status == TradeProposalStatus.pending;
+    final pending = proposal.isPendingConfirmable;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -225,7 +225,7 @@ class ProposalDetail extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          '$roleTitle · ${proposal.status.dashboardLabel} · $portfolioLabel',
+          '$roleTitle · ${proposal.activityStatusLabel} · $portfolioLabel',
           style: theme.textTheme.muted,
         ),
         const SizedBox(height: 4),
@@ -235,9 +235,13 @@ class ProposalDetail extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          proposal.riskApproved ? 'Risk approved' : 'Risk veto',
+          proposal.riskOrHoldLabel,
           style: theme.textTheme.small.copyWith(
-            color: riskColor,
+            color: proposal.riskOrHoldApprovedStyle
+                ? BrandColors.gainOf(context)
+                : (proposal.side == TradeProposalSide.hold
+                    ? theme.colorScheme.mutedForeground
+                    : riskColor),
             fontWeight: FontWeight.w600,
           ),
         ),

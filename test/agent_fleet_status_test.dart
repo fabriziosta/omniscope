@@ -62,12 +62,6 @@ void main() {
       final store = await memoryConfig();
       final app = AgentAppSettings(store: store);
       await app.load();
-      await app.setSchedule(
-        enabled: true,
-        symbols: const ['SPY'],
-        scheduleChatId: 'c_sched',
-      );
-      await app.updateScheduleLastRunAt(DateTime.utc(2026, 11, 23, 10));
 
       final mandate = const ChatMandate(
         maxAutopilotFillsPerDay: 8,
@@ -90,6 +84,8 @@ void main() {
             title: 'Scheduled run',
             messages: const [],
             updatedAt: now,
+            scheduleEnabled: true,
+            scheduleLastRunAt: DateTime.utc(2026, 11, 23, 10),
           ),
           AgentChatThread(
             chatId: 'c_idle',
@@ -131,14 +127,49 @@ void main() {
       expect(text, contains('Autopilot on (1/5)'));
       expect(text, contains('Trade check AAPL [c_ap] (this chat)'));
       expect(text, isNot(contains('Idle chat')));
-      expect(text, contains('Schedule: running'));
+      expect(text, contains('Schedule running (1/5)'));
       expect(text, contains('Scheduled run [c_sched]'));
       expect(text, contains('Pending Confirm: 3 trade(s) (top: AAPL, MSFT)'));
       expect(text, contains('1 Invest interest change(s) (top: AAPL, NVDA)'));
       expect(text, contains('Autopilot fills today (UTC): 1 / 8'));
       expect(text, contains('Realized P&L today (UTC): \$-12.50'));
       expect(text, contains('loss stop \$250.00'));
+      expect(text, contains('Focus symbol ownership: none pinned yet'));
+      expect(text, contains('Do not pin or trade a focus symbol owned'));
       expect(text, isNot(contains('hello user message')));
+    });
+
+    test('focus ownership map lists exclusive claims', () async {
+      final store = await memoryConfig();
+      final app = AgentAppSettings(store: store);
+      await app.load();
+      final now = DateTime.utc(2026, 11, 23);
+      final text = AgentFleetStatus.build(
+        threads: [
+          AgentChatThread(
+            chatId: 'c_a',
+            title: 'Alpha',
+            messages: const [],
+            updatedAt: now,
+            focusSymbols: const ['AAPL', 'MSFT'],
+          ),
+          AgentChatThread(
+            chatId: 'c_b',
+            title: 'Beta',
+            messages: const [],
+            updatedAt: now,
+            focusSymbols: const ['ETH_USD'],
+          ),
+        ],
+        app: app,
+        tradeProposals: const [],
+        now: now,
+        currentChatId: 'c_a',
+      ).toAgentSummary();
+
+      expect(text, contains('Focus symbol ownership (exclusive'));
+      expect(text, contains('AAPL→"Alpha" [c_a] (this chat)'));
+      expect(text, contains('ETH_USD→"Beta" [c_b]'));
     });
 
     test('empty Autopilot and Schedule off', () async {
@@ -156,19 +187,14 @@ void main() {
       expect(text, contains('Autopilot chats: none (0/5)'));
       expect(text, contains('Schedule: off'));
       expect(text, contains('Pending Confirm: 0 trade(s)'));
+      expect(text, contains('Focus symbol ownership: none pinned yet'));
       expect(text, contains('no daily loss stop'));
     });
 
-    test('Schedule ETA when not running', () async {
+    test('Schedule on when not running', () async {
       final store = await memoryConfig();
       final app = AgentAppSettings(store: store);
       await app.load();
-      await app.setSchedule(
-        enabled: true,
-        symbols: const ['SPY'],
-        scheduleChatId: 'c_sched',
-      );
-      await app.updateScheduleLastRunAt(DateTime.utc(2026, 11, 23, 10));
 
       final text = AgentFleetStatus.build(
         threads: [
@@ -177,6 +203,8 @@ void main() {
             title: 'Scheduled run',
             messages: const [],
             updatedAt: DateTime.utc(2026, 11, 23),
+            scheduleEnabled: true,
+            scheduleLastRunAt: DateTime.utc(2026, 11, 23, 10),
           ),
         ],
         app: app,
@@ -185,9 +213,9 @@ void main() {
         scheduleRunning: false,
       ).toAgentSummary();
 
-      expect(text, contains('Schedule: enabled'));
-      expect(text, isNot(contains('running')));
-      expect(text, contains('Next in'));
+      expect(text, contains('Schedule on (1/5)'));
+      expect(text, isNot(contains('Schedule running')));
+      expect(text, contains('Scheduled run [c_sched]'));
     });
   });
 
@@ -247,12 +275,20 @@ void main() {
         contains('prose'),
       );
       expect(
+        AgentRolePrompts.focusSymbolsPreamble(const []),
+        contains('exclusive across chats'),
+      );
+      expect(
         AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
         contains('BRK-B'),
       );
       expect(
         AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
         contains('Invest interest alone does not add chips'),
+      );
+      expect(
+        AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
+        contains('exclusive across chats'),
       );
     });
 

@@ -60,6 +60,8 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
         'Call this whenever you name a concrete ticker in your reply — '
         'including ones already on Markets → Invest interest. Focus chips '
         'are not Invest interest; prose alone never adds a chip. '
+        'Each symbol may belong to only ONE chat device-wide — pinning a '
+        'symbol already owned by another chat is refused (no steal). '
         'Only you can manage this list — the user has no pin/unpin UI. '
         'Applies immediately — no Confirm. Cap 12; oldest drop. '
         'Input: {"symbols":["AAPL","ETH_USD"]}.',
@@ -76,12 +78,25 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
         );
       }
       try {
-        final next = await pin(symbols);
-        return .response(
-          next.isEmpty
-              ? 'Focus list is empty after pin.'
-              : 'Chat focus symbols now: ${next.join(', ')}.',
-        );
+        final result = await pin(symbols);
+        final next = result.focusSymbols;
+        final parts = <String>[
+          if (next.isEmpty)
+            'Focus list is empty after pin.'
+          else
+            'Chat focus symbols now: ${next.join(', ')}.',
+        ];
+        if (result.hasConflicts) {
+          final denied = [
+            for (final c in result.conflicts)
+              '${c.symbol} (owned by "${c.ownerLabel}" [${c.ownerChatId}])',
+          ];
+          parts.add(
+            'Refused (already owned by another chat — do not claim them '
+            'here): ${denied.join('; ')}.',
+          );
+        }
+        return .response(parts.join(' '));
       } catch (e) {
         return .response('Could not pin symbols: $e');
       }

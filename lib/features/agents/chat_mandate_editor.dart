@@ -267,7 +267,7 @@ class _ChatMandateDialogState extends State<_ChatMandateDialog> {
                 'Preferred cadence',
                 description:
                     'Suggested schedule interval for agents. Does not change '
-                    'Settings → Agents Schedule timing.',
+                    'this chat’s Schedule… interval.',
               ),
               const SizedBox(height: 8),
               SettingsExclusiveChips<AgentScheduleInterval>(

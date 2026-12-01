@@ -6,7 +6,7 @@ import 'chat_models.dart';
 import 'invest_interest_proposal.dart';
 import 'trade_proposal.dart';
 
-/// One Autopilot-on chat listed in a fleet snapshot (no transcript).
+/// One Autopilot-on or Schedule-on chat listed in a fleet snapshot.
 class AgentFleetAutopilotChat {
   const AgentFleetAutopilotChat({
     required this.chatId,
@@ -22,11 +22,9 @@ class AgentFleetStatus {
   const AgentFleetStatus({
     required this.autopilotChats,
     required this.autopilotCap,
-    required this.scheduleEnabled,
-    this.scheduleChatId,
-    this.scheduleChatTitle,
+    required this.scheduleChats,
+    required this.scheduleCap,
     this.scheduleRunning = false,
-    this.scheduleEtaLabel,
     this.pendingTradeCount = 0,
     this.pendingInvestInterestCount = 0,
     this.topPendingTradeSymbols = const [],
@@ -37,15 +35,14 @@ class AgentFleetStatus {
     this.realizedPnlToday = 0,
     this.maxDailyRealizedLoss,
     this.currentChatId,
+    this.focusOwnership = const [],
   });
 
   final List<AgentFleetAutopilotChat> autopilotChats;
   final int autopilotCap;
-  final bool scheduleEnabled;
-  final String? scheduleChatId;
-  final String? scheduleChatTitle;
+  final List<AgentFleetAutopilotChat> scheduleChats;
+  final int scheduleCap;
   final bool scheduleRunning;
-  final String? scheduleEtaLabel;
   final int pendingTradeCount;
   final int pendingInvestInterestCount;
   final List<String> topPendingTradeSymbols;
@@ -56,7 +53,13 @@ class AgentFleetStatus {
   final double? maxDailyRealizedLoss;
   final String? currentChatId;
 
+  /// Compact symbol → owning chat map (exclusive focus claims).
+  final List<FocusSymbolOwnership> focusOwnership;
+
+  bool get scheduleEnabled => scheduleChats.isNotEmpty;
+
   static const maxTopSymbols = 5;
+  static const maxFocusOwnershipEntries = 24;
 
   /// Builds a snapshot from live repos (no message bodies).
   static AgentFleetStatus build({
@@ -69,10 +72,19 @@ class AgentFleetStatus {
     bool scheduleRunning = false,
     String? currentChatId,
     int autopilotCap = AgentChatRepository.maxAutopilotEnabledChats,
+    int scheduleCap = AgentChatRepository.maxScheduleEnabledChats,
   }) {
     final autopilot = <AgentFleetAutopilotChat>[
       for (final t in threads)
         if (t.autopilotEnabled)
+          AgentFleetAutopilotChat(
+            chatId: t.chatId,
+            title: t.title.trim().isEmpty ? t.chatId : t.title.trim(),
+          ),
+    ];
+    final scheduled = <AgentFleetAutopilotChat>[
+      for (final t in threads)
+        if (t.scheduleEnabled)
           AgentFleetAutopilotChat(
             chatId: t.chatId,
             title: t.title.trim().isEmpty ? t.chatId : t.title.trim(),
@@ -90,19 +102,6 @@ class AgentFleetStatus {
       for (final p in investInterestProposals)
         if (p.isActionable) p,
     ];
-
-    final scheduleId = app.scheduleChatId?.trim();
-    String? scheduleTitle;
-    if (scheduleId != null && scheduleId.isNotEmpty) {
-      for (final t in threads) {
-        if (t.chatId == scheduleId) {
-          scheduleTitle =
-              t.title.trim().isEmpty ? scheduleId : t.title.trim();
-          break;
-        }
-      }
-      scheduleTitle ??= scheduleId;
-    }
 
     final scopedChat = currentChatId?.trim();
     ChatMandate? resolvedMandate = mandate;
@@ -122,11 +121,9 @@ class AgentFleetStatus {
     return AgentFleetStatus(
       autopilotChats: autopilot,
       autopilotCap: autopilotCap,
-      scheduleEnabled: app.scheduleEnabled,
-      scheduleChatId: scheduleId,
-      scheduleChatTitle: scheduleTitle,
-      scheduleRunning: scheduleRunning && app.scheduleEnabled,
-      scheduleEtaLabel: app.scheduleEtaLabel(now),
+      scheduleChats: scheduled,
+      scheduleCap: scheduleCap,
+      scheduleRunning: scheduleRunning && scheduled.isNotEmpty,
       pendingTradeCount: pendingTrades.length,
       pendingInvestInterestCount: pendingIi.length,
       topPendingTradeSymbols: _topSymbols([
@@ -149,6 +146,7 @@ class AgentFleetStatus {
       ),
       maxDailyRealizedLoss: resolvedMandate.maxDailyRealizedLoss,
       currentChatId: scopedChat,
+      focusOwnership: _focusOwnership(threads),
     );
   }
 
@@ -175,22 +173,23 @@ class AgentFleetStatus {
       );
     }
 
-    if (!scheduleEnabled) {
+    if (scheduleChats.isEmpty) {
       lines.add('- Schedule: off.');
     } else {
-      final home = scheduleChatTitle ?? scheduleChatId ?? 'linked chat';
-      final homeId = scheduleChatId;
-      final homeLabel = homeId == null
-          ? home
-          : '$home [$homeId]'
-              '${homeId == current ? ' (this chat)' : ''}';
+      final labels = [
+        for (final c in scheduleChats)
+          '${c.title} [${c.chatId}]'
+              '${c.chatId == current ? ' (this chat)' : ''}',
+      ];
       if (scheduleRunning) {
-        lines.add('- Schedule: running on $homeLabel.');
-      } else {
-        final eta = scheduleEtaLabel?.trim();
         lines.add(
-          '- Schedule: enabled on $homeLabel'
-          '${eta == null || eta.isEmpty ? '' : ' · $eta'}.',
+          '- Schedule running (${scheduleChats.length}/$scheduleCap): '
+          '${labels.join('; ')}.',
+        );
+      } else {
+        lines.add(
+          '- Schedule on (${scheduleChats.length}/$scheduleCap): '
+          '${labels.join('; ')}.',
         );
       }
     }
@@ -222,11 +221,48 @@ class AgentFleetStatus {
       lines.add('- Realized P&L today (UTC): \$$pnl (no daily loss stop).');
     }
 
+    if (focusOwnership.isEmpty) {
+      lines.add('- Focus symbol ownership: none pinned yet.');
+    } else {
+      final labels = [
+        for (final o in focusOwnership)
+          '${o.symbol}→"${o.ownerLabel}" [${o.ownerChatId}]'
+              '${o.ownerChatId == current ? ' (this chat)' : ''}',
+      ];
+      lines.add(
+        '- Focus symbol ownership (exclusive, one chat per ticker): '
+        '${labels.join('; ')}.',
+      );
+    }
+
     lines.add(
       'Use this to avoid duplicating work another Autopilot or Schedule '
-      'chat is already handling. Do not claim sibling chat contents.',
+      'chat is already handling. Do not pin or trade a focus symbol owned '
+      'by another chat. Do not claim sibling chat contents.',
     );
     return lines.join('\n');
+  }
+
+  static List<FocusSymbolOwnership> _focusOwnership(
+    List<AgentChatThread> threads,
+  ) {
+    final out = <FocusSymbolOwnership>[];
+    for (final thread in threads) {
+      final title =
+          thread.title.trim().isEmpty ? thread.chatId : thread.title.trim();
+      for (final sym in thread.focusSymbols) {
+        out.add(
+          FocusSymbolOwnership(
+            symbol: sym,
+            ownerChatId: thread.chatId,
+            ownerTitle: title,
+          ),
+        );
+      }
+    }
+    out.sort((a, b) => a.symbol.compareTo(b.symbol));
+    if (out.length <= maxFocusOwnershipEntries) return out;
+    return out.sublist(0, maxFocusOwnershipEntries);
   }
 
   static List<String> _topSymbols(Iterable<String> raw) {

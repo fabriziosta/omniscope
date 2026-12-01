@@ -9,43 +9,35 @@ import '../../data/agents/agent_memory.dart';
 import '../../data/agents/agent_memory_repository.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
-import '../../data/agents/models.dart';
-import '../../data/agents/schedule_chat_binding.dart';
 import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/notifications/app_notification_repository.dart';
-import '../../data/settings/favorites_repository.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
 import 'settings_option_tiles.dart';
 
-/// Settings → Agents: shared memory, Schedule, and local clear/reset actions
-/// (mood / Autopilot portfolio are per-chat under Agents list / chat ⋯).
+/// Settings → Agents: shared memory, Schedule help, and local clear/reset.
+/// (mood / Autopilot portfolio / Schedule on/off are per-chat under ⋯).
 class AgentsAdvancedSectionBody extends StatelessWidget {
   const AgentsAdvancedSectionBody({super.key, this.subsectionKeys});
 
   /// Optional scroll anchors keyed by subsection id.
   final Map<String, GlobalKey>? subsectionKeys;
 
-  static final _intervalOptions = [
-    for (final interval in AgentScheduleInterval.values)
-      (interval, interval.shortLabel),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final app = context.watch<AgentAppSettings>();
-    final favorites = context.watch<FavoritesRepository>();
     final memory = context.watch<AgentMemoryRepository>();
+    final scheduleCount = context.select<AgentChatRepository, int>(
+      (r) => r.scheduleEnabledCount,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Shared memory and Schedule are device-wide. Answer mood, '
-          'Autopilot portfolio, and Mandate are edited per chat '
-          '(Agents list or chat title ⋯). All specialties stay available '
-          'to the orchestrator.',
+          'Shared memory is device-wide. Answer mood, Autopilot portfolio, '
+          'Mandate, and Schedule are edited per chat (Agents list or chat '
+          'title ⋯). All specialties stay available to the orchestrator.',
           style: theme.textTheme.muted,
         ),
         const SizedBox(height: settingsSectionGap),
@@ -65,71 +57,21 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
           'Schedule',
           key: subsectionKeys?['schedule'],
           description:
-              'While Omniscope is open, periodically Run research on Invest '
-              'interest (or typed symbols) into one pinned Schedule chat. '
-              'Deleting that chat stops Schedule. Confirm still gates fills; '
-              'turn on Autopilot on the chat to auto-apply there.',
+              'Schedule is per chat (⋯ → Schedule…). While Omniscope is '
+              'open, each enabled chat periodically Runs research then a '
+              'trade check on its focus symbols (or Markets → Invest '
+              'interest when focus is empty). Cap '
+              '${AgentChatRepository.maxScheduleEnabledChats} chats. '
+              'Autopilot + Schedule locks that chat’s composer (hands-off).',
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: Text('Enable schedule', style: theme.textTheme.large),
-            ),
-            ShadSwitch(
-              value: app.scheduleEnabled,
-              onChanged: (v) async {
-                if (v) {
-                  final chats = context.read<AgentChatRepository>();
-                  await app.setSchedule(enabled: true);
-                  await ScheduleChatBinding.ensureChat(
-                    app: app,
-                    chats: chats,
-                  );
-                  if (!context.mounted) return;
-                  showAppToast(
-                    context,
-                    description:
-                        'Schedule on — results go to the Scheduled run chat',
-                  );
-                } else {
-                  await app.setSchedule(enabled: false);
-                }
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text('Interval', style: theme.textTheme.small),
-        const SizedBox(height: 6),
-        SettingsExclusiveChips<AgentScheduleInterval>(
-          options: _intervalOptions,
-          value: app.scheduleInterval,
-          onChanged: (interval) => app.setSchedule(
-            enabled: app.scheduleEnabled,
-            interval: interval,
-          ),
-          hintFor: (interval) =>
-              'About every ${interval.label.toLowerCase()}',
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Use Markets → Invest interest '
-                '(${favorites.investInterestSymbols.length} symbols)',
-                style: theme.textTheme.large,
-              ),
-            ),
-            ShadSwitch(
-              value: app.scheduleUseInvestInterest,
-              onChanged: (v) => app.setSchedule(
-                enabled: app.scheduleEnabled,
-                useInvestInterest: v,
-              ),
-            ),
-          ],
+        Text(
+          scheduleCount == 0
+              ? 'No chats have Schedule on.'
+              : '$scheduleCount chat${scheduleCount == 1 ? '' : 's'} '
+                  'with Schedule on '
+                  '(${AgentChatRepository.maxScheduleEnabledChats} max).',
+          style: theme.textTheme.large,
         ),
         const SizedBox(height: 28),
         SettingsSubsectionLabel(
@@ -137,7 +79,7 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
           key: subsectionKeys?['agentChats'],
           description:
               'Deletes every saved agent conversation on this device. '
-              'API keys and Schedule prefs are kept until you reset them.',
+              'API keys are kept until you reset them.',
         ),
         const SizedBox(height: 8),
         Align(
@@ -167,8 +109,9 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
         SettingsSubsectionLabel(
           'Agent prefs',
           description:
-              'Resets Schedule, shared Autopilot defaults, and legacy role '
-              'overrides. LLM keys and chat history are kept.',
+              'Resets shared Autopilot defaults and legacy role overrides. '
+              'Per-chat Schedule stays on each chat until you clear chats. '
+              'LLM keys and chat history are kept.',
         ),
         const SizedBox(height: 8),
         Align(
@@ -193,16 +136,12 @@ Future<void> _clearChats(BuildContext context) async {
     confirmLabel: 'Clear chats',
   );
   if (!ok || !context.mounted) return;
-  final hadSchedule = context.read<AgentAppSettings>().scheduleEnabled ||
-      context.read<AgentAppSettings>().scheduleChatId != null;
   await context.read<AgentChatRepository>().clearAllThreads();
   if (!context.mounted) return;
   showAppToast(
     context,
     title: 'Chats cleared',
-    description: hadSchedule
-        ? 'All agent conversations were removed. Schedule was stopped.'
-        : 'All agent conversations were removed from this device.',
+    description: 'All agent conversations were removed from this device.',
   );
 }
 

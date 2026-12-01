@@ -119,6 +119,35 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
     },
   );
 
+  final getPortfolioDiversification = ai.defineTool(
+    name: 'getPortfolioDiversification',
+    description:
+        'Read diversification caps for a portfolio (max single-position %, '
+        'min cash %, max holdings). Optional input: '
+        '{"portfolioId":"practice"} or a live venue id. Defaults to this '
+        'chat\'s Autopilot portfolio or practice. Always size buys/sells '
+        'within these caps.',
+    inputSchema: inputSchema,
+    fn: (input, _) async {
+      final resolve = deps.diversificationForPortfolio;
+      if (resolve == null) {
+        return .response(
+          'Diversification settings are not available. Assume '
+          'maxSinglePosition=25%, minCash=5%, maxHoldings=15.',
+        );
+      }
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final requested = (map['portfolioId'] as String?)?.trim();
+      final portfolioId = (requested != null && requested.isNotEmpty)
+          ? requested
+          : (deps.preferredPortfolioId?.trim().isNotEmpty == true
+              ? deps.preferredPortfolioId!.trim()
+              : 'practice');
+      final settings = resolve(portfolioId);
+      return .response(settings.toAgentSummary(portfolioId: portfolioId));
+    },
+  );
+
   final getAgentPnl = ai.defineTool(
     name: 'getAgentPnl',
     description:
@@ -179,6 +208,7 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
     getLiveBalances,
     getInvestInterest,
     getMandate,
+    getPortfolioDiversification,
     getAgentPnl,
   ];
 }

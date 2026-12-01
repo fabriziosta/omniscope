@@ -20,6 +20,7 @@ import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
 import 'package:omniscope/data/settings/favorites_repository.dart';
@@ -64,6 +65,8 @@ void main() {
       await dataSources.load();
       final portfolio = PortfolioRepository(store: store);
       await portfolio.load();
+      final portfolioSettings = PortfolioSettingsRepository(store: store);
+      await portfolioSettings.load();
       final favorites = FavoritesRepository(store: store);
       await favorites.load();
       final agentMemory = AgentMemoryRepository(store: store);
@@ -79,6 +82,7 @@ void main() {
         investInterest: investInterest,
         dataSources: dataSources,
         portfolio: portfolio,
+        portfolioSettings: portfolioSettings,
         favorites: favorites,
         agentMemory: agentMemory,
         notifications: notifications,
@@ -110,6 +114,7 @@ void main() {
       cryptoRegistry: cryptoRegistry,
       dataSources: setup.dataSources,
       portfolio: setup.portfolio,
+      portfolioSettings: setup.portfolioSettings,
       favorites: setup.favorites,
       secrets: setup.seeded.secrets,
       llmRuntime: setup.seeded.llmRuntime,
@@ -138,6 +143,9 @@ void main() {
           ),
           ChangeNotifierProvider<PortfolioRepository>.value(
             value: setup.portfolio,
+          ),
+          ChangeNotifierProvider<PortfolioSettingsRepository>.value(
+            value: setup.portfolioSettings,
           ),
           ChangeNotifierProvider<FavoritesRepository>.value(
             value: setup.favorites,

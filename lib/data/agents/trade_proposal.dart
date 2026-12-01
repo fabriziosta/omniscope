@@ -140,6 +140,38 @@ class TradeProposal {
       quantity > 0 &&
       riskApproved;
 
+  /// Pending buy/sell with qty — Confirm/Dismiss (may still lack risk approval).
+  bool get isPendingConfirmable =>
+      status == TradeProposalStatus.pending &&
+      side != TradeProposalSide.hold &&
+      quantity > 0;
+
+  /// Pending hold (or zero qty) — show as on-hold, not Confirm work.
+  bool get isPendingHold =>
+      status == TradeProposalStatus.pending &&
+      (side == TradeProposalSide.hold || quantity <= 0);
+
+  /// Activity list / detail status line (holds are not "Needs confirmation").
+  String get activityStatusLabel {
+    if (isPendingHold) return 'On hold';
+    return status.dashboardLabel;
+  }
+
+  /// Card / detail risk line — holds are not framed as a Risk veto.
+  String get riskOrHoldLabel {
+    if (side == TradeProposalSide.hold) return 'On hold';
+    if (riskApproved) return 'Risk approved';
+    return 'Needs Confirm — not risk-approved';
+  }
+
+  /// Whether [riskOrHoldLabel] should use the gain (approved) color.
+  bool get riskOrHoldApprovedStyle =>
+      side != TradeProposalSide.hold && riskApproved;
+
+  /// Short chat timeline copy for this proposal's side/qty/symbol.
+  String get operationSummaryLabel =>
+      '${side.label} $quantity $symbol'.trim();
+
   TradeProposal copyWith({
     String? id,
     String? roleId,
@@ -302,7 +334,34 @@ class TradeProposalParser {
   TradeProposalParser._();
 
   static Map<String, dynamic>? extractJsonMap(String content) {
-    return FencedJsonExtractor.extractJsonMap(content, _looksLikeTrade);
+    final all = extractAllJsonMaps(content);
+    return all.isEmpty ? null : all.first;
+  }
+
+  /// All trade-shaped fenced (or bare) JSON maps, de-duped by symbol+side.
+  static List<Map<String, dynamic>> extractAllJsonMaps(String content) {
+    final raw = FencedJsonExtractor.extractAllJsonMaps(content, _looksLikeTrade);
+    return dedupeTradeMaps(raw);
+  }
+
+  /// Keeps first occurrence per symbol+side (case-insensitive).
+  static List<Map<String, dynamic>> dedupeTradeMaps(
+    List<Map<String, dynamic>> maps,
+  ) {
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final json in maps) {
+      final symbol = '${json['symbol'] ?? json['ticker'] ?? ''}'
+          .trim()
+          .toUpperCase();
+      final side = '${json['side'] ?? json['action'] ?? ''}'
+          .trim()
+          .toLowerCase();
+      final key = '$symbol|$side';
+      if (symbol.isEmpty || side.isEmpty || !seen.add(key)) continue;
+      out.add(json);
+    }
+    return out;
   }
 
   static bool _looksLikeTrade(Map<String, dynamic> json) {

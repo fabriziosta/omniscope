@@ -9,12 +9,14 @@ import 'package:omniscope/data/agents/agent_role_prompts.dart';
 import 'package:omniscope/data/agents/agents_repository.dart';
 import 'package:omniscope/data/agents/models.dart';
 import 'package:omniscope/data/agents/invest_interest_proposal_repository.dart';
-import 'package:omniscope/data/agents/schedule_chat_binding.dart';
+import 'package:omniscope/data/agents/chat_models.dart';
+import 'package:omniscope/data/agents/chat_schedule.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/notifications/app_notification.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/favorites_repository.dart';
 import 'package:omniscope/data/settings/user_config_keys.dart';
@@ -289,193 +291,177 @@ void main() {
     });
   });
 
-  group('AgentAppSettings schedule', () {
-    test('persists schedule and isScheduleDue respects last run', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
 
-      await app.setSchedule(
-        enabled: true,
-        interval: AgentScheduleInterval.minutes15,
-        symbols: const ['aapl', 'msft'],
-        useInvestInterest: false,
-      );
-      expect(app.scheduleEnabled, isTrue);
-      expect(app.scheduleInterval, AgentScheduleInterval.minutes15);
-      expect(app.scheduleSymbols, ['AAPL', 'MSFT']);
-      expect(app.isScheduleDue(DateTime.utc(2026, 1, 1)), isTrue);
-
-      final stamped = DateTime.utc(2026, 1, 1);
-      await app.updateScheduleLastRunAt(stamped);
-      expect(app.scheduleLastRunAt, stamped);
+  group('formatScheduleNextRunLocal', () {
+    test('today tomorrow weekday and far date', () {
+      final now = DateTime(2026, 6, 15, 12, 0);
       expect(
-        app.isScheduleDue(stamped.add(const Duration(minutes: 5))),
-        isFalse,
+        AgentAppSettings.formatScheduleNextRunLocal(
+          DateTime(2026, 6, 15, 14, 48),
+          now: now,
+        ),
+        'Today 14:48',
       );
       expect(
-        app.isScheduleDue(stamped.add(const Duration(minutes: 15))),
-        isTrue,
+        AgentAppSettings.formatScheduleNextRunLocal(
+          DateTime(2026, 6, 16, 9, 5),
+          now: now,
+        ),
+        'Tomorrow 09:05',
       );
-
-      await app.setSchedule(enabled: false);
-      expect(app.scheduleEnabled, isFalse);
-      expect(app.scheduleSymbols, ['AAPL', 'MSFT']);
-    });
-
-    test('invest-interest schedule due without typed symbols', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
-      await app.setSchedule(
-        enabled: true,
-        symbols: const [],
-        useInvestInterest: true,
-      );
-      expect(app.isScheduleDue(DateTime.utc(2026, 1, 1)), isTrue);
-
-      await app.setSchedule(
-        enabled: true,
-        symbols: const [],
-        useInvestInterest: false,
-      );
-      expect(app.isScheduleDue(DateTime.utc(2026, 1, 1)), isFalse);
-    });
-
-    test('ETA helpers: first run due, then next interval, then overdue', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
-      await app.setSchedule(
-        enabled: true,
-        interval: AgentScheduleInterval.hour1,
-        symbols: const ['AAPL'],
-        useInvestInterest: false,
-      );
-
-      final now = DateTime.utc(2026, 1, 1, 12);
-      expect(app.scheduleNextRunAt(now), isNull);
-      expect(app.scheduleTimeUntilNext(now), Duration.zero);
-      expect(app.scheduleEtaLabel(now), 'Due now');
-
-      final stamped = DateTime.utc(2026, 1, 1, 12);
-      await app.updateScheduleLastRunAt(stamped);
-      expect(
-        app.scheduleNextRunAt(stamped),
-        stamped.add(const Duration(hours: 1)),
-      );
-      expect(
-        app.scheduleTimeUntilNext(stamped.add(const Duration(minutes: 15))),
-        const Duration(minutes: 45),
-      );
-      expect(
-        app.scheduleEtaLabel(stamped.add(const Duration(minutes: 15))),
-        'Next in 45m',
-      );
-      expect(
-        app.scheduleTimeUntilNext(stamped.add(const Duration(hours: 2))),
-        Duration.zero,
-      );
-      expect(
-        app.scheduleEtaLabel(stamped.add(const Duration(hours: 2))),
-        'Due now',
-      );
-
-      await app.setSchedule(enabled: false);
-      expect(app.scheduleEtaLabel(now), isNull);
-    });
-
-    test('persists scheduleChatId across reload', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
-      await app.setSchedule(
-        enabled: true,
-        scheduleChatId: 'chat-schedule-1',
-      );
-      expect(app.scheduleChatId, 'chat-schedule-1');
-      expect(app.isScheduleChat('chat-schedule-1'), isTrue);
-
-      final again = AgentAppSettings(store: store);
-      await again.load();
-      expect(again.scheduleEnabled, isTrue);
-      expect(again.scheduleChatId, 'chat-schedule-1');
     });
   });
 
-  group('ScheduleChatBinding', () {
-    test('ensureChat creates pinned chat and reuses it', () async {
+  group('ChatSchedule helpers', () {
+    AgentChatThread scheduled({
+      AgentScheduleInterval interval = AgentScheduleInterval.hour1,
+      DateTime? lastRun,
+      bool autopilot = false,
+      bool resetOnOpen = true,
+      List<String> focus = const [],
+    }) {
+      return AgentChatThread(
+        chatId: 'c1',
+        title: 'Sched',
+        messages: const [],
+        updatedAt: DateTime.utc(2026, 1, 1),
+        autopilotEnabled: autopilot,
+        scheduleEnabled: true,
+        scheduleInterval: interval,
+        scheduleLastRunAt: lastRun,
+        scheduleResetOnOpen: resetOnOpen,
+        focusSymbols: focus,
+      );
+    }
+
+    test('due math and pill labels', () {
+      final now = DateTime.utc(2026, 6, 15, 12, 0);
+      final due = scheduled();
+      expect(ChatSchedule.isDue(due, now), isTrue);
+      expect(ChatSchedule.etaLabel(due, now), 'Due now');
+      expect(due.isHandsOff, isFalse);
+
+      final last = now.subtract(const Duration(minutes: 20));
+      final waiting = scheduled(lastRun: last);
+      expect(ChatSchedule.isDue(waiting, now), isFalse);
+      expect(ChatSchedule.etaLabel(waiting, now), 'Next in 40m');
+      expect(
+        ChatSchedule.pillLabel(waiting, now, running: false),
+        'every 1h · Next in 40m',
+      );
+      expect(
+        ChatSchedule.pillLabel(waiting, now, running: true),
+        'every 1h · Running…',
+      );
+
+      final handsOff = scheduled(autopilot: true);
+      expect(handsOff.isHandsOff, isTrue);
+
+      final line = ChatSchedule.tradeCheckStatusLine(
+        waiting,
+        now,
+        running: false,
+      )!;
+      expect(line, startsWith('Next trade check in 40m ·'));
+      expect(line, contains('Confirm still required'));
+    });
+
+    test('symbolsForRun prefers focus then invest interest', () {
+      final withFocus = scheduled(focus: const ['AAPL']);
+      expect(
+        ChatSchedule.symbolsForRun(withFocus, const ['TSLA']),
+        ['AAPL'],
+      );
+      final empty = scheduled();
+      expect(
+        ChatSchedule.symbolsForRun(empty, const ['TSLA', 'NVDA']),
+        ['TSLA', 'NVDA'],
+      );
+    });
+  });
+
+  group('per-chat Schedule repository', () {
+    test('enable / interval / reset-on-open / cap', () async {
       final store = await memoryConfig();
       final app = AgentAppSettings(store: store);
       await app.load();
-      await app.setSchedule(enabled: true);
       final chats = AgentChatRepository(store: store, appSettings: app);
       await chats.load();
 
-      final first = await ScheduleChatBinding.ensureChat(
-        app: app,
-        chats: chats,
-      );
-      expect(first.title, AgentAppSettings.scheduleChatTitle);
-      expect(first.pinned, isTrue);
-      expect(app.scheduleChatId, first.chatId);
-      expect(chats.threads, hasLength(1));
+      final a = await chats.createChat(title: 'A');
+      final enabled = await chats.setScheduleEnabled(a.chatId, enabled: true);
+      expect(enabled.scheduleEnabled, isTrue);
+      expect(enabled.pinned, isTrue);
+      expect(chats.scheduleEnabledCount, 1);
 
-      final second = await ScheduleChatBinding.ensureChat(
-        app: app,
-        chats: chats,
+      await chats.setScheduleInterval(a.chatId, AgentScheduleInterval.minutes15);
+      expect(
+        chats.threadFor(a.chatId).scheduleInterval,
+        AgentScheduleInterval.minutes15,
       );
-      expect(second.chatId, first.chatId);
-      expect(chats.threads, hasLength(1));
+      expect(
+        chats.threadFor(a.chatId).mandate.cadencePreference,
+        AgentScheduleInterval.minutes15,
+      );
+
+      await chats.setScheduleResetOnOpen(a.chatId, enabled: false);
+      expect(chats.threadFor(a.chatId).scheduleResetOnOpen, isFalse);
+
+      for (var i = 0; i < 4; i++) {
+        final t = await chats.createChat(title: 'S$i');
+        await chats.setScheduleEnabled(t.chatId, enabled: true);
+      }
+      expect(chats.scheduleEnabledCount, 5);
+      final sixth = await chats.createChat(title: 'Sixth');
+      final blocked = await chats.setScheduleEnabled(
+        sixth.chatId,
+        enabled: true,
+      );
+      expect(blocked.scheduleEnabled, isFalse);
+      expect(chats.scheduleEnableBlockReason(sixth.chatId), isNotNull);
     });
 
-    test('ensureChat recreates when linked chat is missing', () async {
+    test('resetSchedulesOnAppOpen stamps flagged chats only', () async {
       final store = await memoryConfig();
       final app = AgentAppSettings(store: store);
       await app.load();
+      final chats = AgentChatRepository(store: store, appSettings: app);
+      await chats.load();
+      final a = await chats.createChat(title: 'Reset');
+      final b = await chats.createChat(title: 'Keep');
+      await chats.setScheduleEnabled(a.chatId, enabled: true);
+      await chats.setScheduleEnabled(b.chatId, enabled: true);
+      await chats.setScheduleResetOnOpen(b.chatId, enabled: false);
+      final old = DateTime.utc(2026, 1, 1);
+      await chats.updateScheduleLastRunAt(a.chatId, old);
+      await chats.updateScheduleLastRunAt(b.chatId, old);
+
+      final now = DateTime.utc(2026, 2, 1);
+      await chats.resetSchedulesOnAppOpen(now);
+      expect(chats.threadFor(a.chatId).scheduleLastRunAt, now);
+      expect(chats.threadFor(b.chatId).scheduleLastRunAt, old);
+    });
+
+    test('migrates legacy global schedule onto linked chat', () async {
+      final store = await memoryConfig();
+      final app = AgentAppSettings(store: store);
+      await app.load();
+      final chats = AgentChatRepository(store: store, appSettings: app);
+      await chats.load();
+      final thread = await chats.createChat(title: 'Legacy home');
+      final last = DateTime.utc(2026, 3, 1, 12);
       await app.setSchedule(
         enabled: true,
-        scheduleChatId: 'orphan-id',
+        interval: AgentScheduleInterval.hours4,
+        scheduleChatId: thread.chatId,
       );
-      final chats = AgentChatRepository(store: store, appSettings: app);
-      await chats.load();
+      await app.updateScheduleLastRunAt(last);
 
-      final thread = await ScheduleChatBinding.ensureChat(
-        app: app,
-        chats: chats,
-      );
-      expect(thread.chatId, isNot('orphan-id'));
-      expect(app.scheduleChatId, thread.chatId);
-    });
-
-    test('deleteChat stops schedule when linked', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
-      await app.setSchedule(enabled: true);
-      final chats = AgentChatRepository(store: store, appSettings: app);
-      await chats.load();
-
-      final thread = await ScheduleChatBinding.ensureChat(
-        app: app,
-        chats: chats,
-      );
-      await chats.deleteChat(thread.chatId);
-      expect(app.scheduleEnabled, isFalse);
-      expect(app.scheduleChatId, isNull);
-      expect(chats.threads, isEmpty);
-    });
-
-    test('clearAllThreads stops schedule', () async {
-      final store = await memoryConfig();
-      final app = AgentAppSettings(store: store);
-      await app.load();
-      await app.setSchedule(enabled: true);
-      final chats = AgentChatRepository(store: store, appSettings: app);
-      await chats.load();
-      await ScheduleChatBinding.ensureChat(app: app, chats: chats);
-
-      await chats.clearAllThreads();
+      await chats.migrateGlobalScheduleIfNeeded(app);
+      final migrated = chats.threadFor(thread.chatId);
+      expect(migrated.scheduleEnabled, isTrue);
+      expect(migrated.scheduleInterval, AgentScheduleInterval.hours4);
+      expect(migrated.scheduleLastRunAt, last);
       expect(app.scheduleEnabled, isFalse);
       expect(app.scheduleChatId, isNull);
     });
@@ -510,10 +496,6 @@ void main() {
       );
       final llmRuntime = seeded.llmRuntime;
       final agentApp = seeded.appSettings;
-      await agentApp.setSchedule(
-        enabled: true,
-        useInvestInterest: true,
-      );
       final chats = AgentChatRepository(store: store, appSettings: agentApp);
       await chats.load();
       final proposals = TradeProposalRepository(store: store);
@@ -528,6 +510,8 @@ void main() {
       await dataSources.load();
       final portfolio = PortfolioRepository(store: store);
       await portfolio.load();
+      final portfolioSettings = PortfolioSettingsRepository(store: store);
+      await portfolioSettings.load();
       final market = FakeMarketDataClient();
       var calls = 0;
       final wakeMessages = <String>[];
@@ -557,6 +541,7 @@ void main() {
         cryptoRegistry: const CryptoExchangeRegistry([]),
         dataSources: dataSources,
         portfolio: portfolio,
+        portfolioSettings: portfolioSettings,
         favorites: favorites,
         secrets: secrets,
         llmRuntime: llmRuntime,
@@ -578,23 +563,28 @@ void main() {
       );
     }
 
+    Future<String> enableScheduleChat(
+      dynamic h, {
+      required List<String> focus,
+      AgentScheduleInterval interval = AgentScheduleInterval.hour1,
+    }) async {
+      final thread = await h.chats.createChat(title: 'Sched chat');
+      await h.chats.setFocusSymbols(thread.chatId, focus);
+      await h.chats.setScheduleInterval(thread.chatId, interval);
+      await h.chats.setScheduleEnabled(thread.chatId, enabled: true);
+      return thread.chatId;
+    }
+
     test('skips when paused or not due', () async {
       final h = await harness();
+      final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      await h.chats.updateScheduleLastRunAt(id, DateTime.utc(2026, 6, 1));
 
-      await h.agentApp.setSchedule(
-        enabled: true,
-        symbols: const ['AAPL'],
-        useInvestInterest: false,
-      );
-
-      await h.coord.tick(now: DateTime.utc(2026, 6, 1));
+      await h.coord.tick(now: DateTime.utc(2026, 6, 1, 0, 30));
       expect(h.agentCalls(), 0);
       expect(h.coord.isPolling, isFalse);
 
-      h.coord.resume();
-      expect(h.coord.isResumed, isTrue);
-
-      await h.agentApp.updateScheduleLastRunAt(DateTime.utc(2026, 6, 1));
+      h.coord.debugMarkResumed();
       await h.coord.tick(now: DateTime.utc(2026, 6, 1, 0, 30));
       expect(h.agentCalls(), 0);
 
@@ -615,130 +605,118 @@ void main() {
       expect(text, contains('symbol 2 of 5'));
       expect(text, contains('Investigate AAPL.'));
       expect(text, contains('Mandate: goal=learn'));
+      expect(text, contains('Trade check follows'));
     });
 
-    test('runs due symbols when resumed and logs scheduled activity', () async {
-      final h = await harness();
+    test('scheduledTradeRunUserPrompt asks for trade JSON', () {
+      final text = AgentRolePrompts.scheduledTradeRunUserPrompt(
+        symbol: 'msft',
+        intervalLabel: '1h',
+        mandateSummary: 'Mandate: goal=learn',
+        index: 1,
+        total: 2,
+      );
+      expect(text, contains('Scheduled trade check (every 1h)'));
+      expect(text, contains('symbol 1 of 2'));
+      expect(text, contains('Trade check for MSFT.'));
+      expect(text, contains('fenced trade JSON'));
+      expect(text, contains('Mandate: goal=learn'));
+    });
 
-      await h.agentApp.setSchedule(
-        enabled: true,
-        interval: AgentScheduleInterval.hour1,
-        symbols: const ['AAPL', 'MSFT'],
-        useInvestInterest: false,
+    test('runs due focus symbols when resumed', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(
+        h,
+        focus: const ['AAPL', 'MSFT'],
       );
 
-      // Avoid resume()'s unawaited catch-up so we control the clock.
       h.coord.debugMarkResumed();
       final now = DateTime.utc(2026, 7, 1, 10);
       await h.coord.tick(now: now);
 
-      expect(h.agentCalls(), 2);
-      expect(h.agentApp.scheduleLastRunAt, now);
-      expect(h.chats.threads, hasLength(1));
-      expect(h.agentApp.scheduleChatId, h.chats.threads.single.chatId);
-      expect(h.chats.threads.single.pinned, isTrue);
-      expect(h.wakeMessages, hasLength(2));
-      expect(h.wakeMessages[0], contains('Scheduled review (every 1h)'));
-      expect(h.wakeMessages[0], contains('symbol 1 of 2'));
+      expect(h.agentCalls(), 4);
+      expect(h.chats.threadFor(id).scheduleLastRunAt, now);
       expect(h.wakeMessages[0], contains('Investigate AAPL.'));
-      expect(h.wakeMessages[1], contains('symbol 2 of 2'));
-      expect(h.wakeMessages[1], contains('Investigate MSFT.'));
+      expect(h.wakeMessages[1], contains('Trade check for AAPL.'));
+      expect(h.wakeMessages[2], contains('Investigate MSFT.'));
+      expect(h.wakeMessages[3], contains('Trade check for MSFT.'));
 
       final scheduled = h.activity.events
           .where((e) => e.kind == AgentActivityKind.scheduledRun)
           .map((e) => e.symbol)
           .toList();
       expect(scheduled, unorderedEquals(['AAPL', 'MSFT']));
-
       expect(h.notifications.active, hasLength(2));
       expect(
-        h.notifications.active.map((n) => n.symbol).toList(),
-        unorderedEquals(['AAPL', 'MSFT']),
-      );
-      expect(
-        h.notifications.active.every(
-          (n) => n.kind == AppNotificationKind.scheduledRunCompleted,
-        ),
+        h.notifications.active.every((n) => n.chatId == id),
         isTrue,
       );
-      expect(
-        h.notifications.active.every(
-          (n) => n.chatId == h.agentApp.scheduleChatId,
-        ),
-        isTrue,
-      );
-      expect(h.notifications.unreadCount, 2);
 
-      // Second tick inside the interval must not re-run.
       await h.coord.tick(now: now.add(const Duration(minutes: 10)));
-      expect(h.agentCalls(), 2);
-      expect(h.notifications.active, hasLength(2));
-      expect(h.chats.threads, hasLength(1));
+      expect(h.agentCalls(), 4);
 
-      // Next due tick reuses the same schedule chat.
       final nextDue = now.add(const Duration(hours: 1));
       await h.coord.tick(now: nextDue);
-      expect(h.agentCalls(), 4);
-      expect(h.chats.threads, hasLength(1));
-      expect(h.agentApp.scheduleChatId, h.chats.threads.single.chatId);
+      expect(h.agentCalls(), 8);
 
       h.coord.dispose();
     });
 
     test('skips Activity Alerts when a pending proposal is created', () async {
       final h = await harness(
-        replyFor: (_) => '''
-Review done.
-
-```json
-{"type":"invest_interest","add":["NVDA"],"rationale":"Add growth name"}
-```
-''',
+        replyFor: (_) =>
+            'Review done.\n\n```json\n'
+            '{"type":"invest_interest","add":["NVDA"],"rationale":"Add growth name"}\n'
+            '```\n',
       );
-
-      await h.agentApp.setSchedule(
-        enabled: true,
-        interval: AgentScheduleInterval.hour1,
-        symbols: const ['AAPL'],
-        useInvestInterest: false,
-      );
-
-      h.coord.debugMarkResumed();
-      final now = DateTime.utc(2026, 8, 1, 10);
-      await h.coord.tick(now: now);
-
-      expect(h.agentCalls(), 1);
-      expect(h.investInterest.pendingActionable, isNotEmpty);
-      expect(h.notifications.active, isEmpty);
-      expect(h.notifications.unreadCount, 0);
-
-      h.coord.dispose();
-    });
-
-    test('runs invest-interest symbols when flag enabled', () async {
-      final h = await harness();
-      await h.favorites.toggleInvestInterest('TSLA');
-      await h.favorites.toggleInvestInterest('NVDA');
-
-      await h.agentApp.setSchedule(
-        enabled: true,
-        interval: AgentScheduleInterval.hour1,
-        useInvestInterest: true,
-        symbols: const ['AAPL'],
-      );
+      await enableScheduleChat(h, focus: const ['AAPL']);
 
       h.coord.debugMarkResumed();
       final now = DateTime.utc(2026, 8, 1, 10);
       await h.coord.tick(now: now);
 
       expect(h.agentCalls(), 2);
+      expect(h.investInterest.pendingActionable, isNotEmpty);
+      expect(h.notifications.active, isEmpty);
+
+      h.coord.dispose();
+    });
+
+    test('falls back to invest-interest when focus empty', () async {
+      final h = await harness();
+      await h.favorites.toggleInvestInterest('TSLA');
+      await h.favorites.toggleInvestInterest('NVDA');
+      await enableScheduleChat(h, focus: const []);
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 8, 1, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 4);
       final scheduled = h.activity.events
           .where((e) => e.kind == AgentActivityKind.scheduledRun)
           .map((e) => e.symbol)
           .toList();
       expect(scheduled, unorderedEquals(['TSLA', 'NVDA']));
+
+      h.coord.dispose();
+    });
+
+    test('open reset prevents immediate overdue run', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      final old = DateTime.utc(2026, 1, 1);
+      await h.chats.updateScheduleLastRunAt(id, old);
+
+      h.coord.debugMarkAwaitingOpenReset();
+      h.coord.resume();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(h.agentCalls(), 0);
+      expect(h.chats.threadFor(id).scheduleLastRunAt, isNotNull);
       expect(
-        h.wakeMessages.any((m) => m.contains('Investigate TSLA.')),
+        h.chats.threadFor(id).scheduleLastRunAt!.isAfter(old),
         isTrue,
       );
 

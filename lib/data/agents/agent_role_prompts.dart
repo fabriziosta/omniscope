@@ -28,7 +28,10 @@ class AgentRolePrompts {
       'conversation and cite those figures. Never claim an order was '
       'already filled unless the user confirms it in the app. When sizing '
       'lists or trades, respect Mandate goal, universe, and risk rails '
-      '(use getMandate if available). For Invest interest changes, you MUST '
+      '(use getMandate if available) and per-portfolio diversification caps '
+      '(use getPortfolioDiversification for max single-position %, min cash %, '
+      'and max holdings — Autopilot hard-blocks buys that break them). '
+      'For Invest interest changes, you MUST '
       'call proposeInvestInterestDiff when that tool is available — naming '
       'tickers in prose, saying a proposal is "ready", or saying Autopilot '
       '"will apply" does nothing. Never claim the list changed or that an '
@@ -38,8 +41,12 @@ class AgentRolePrompts {
       'tool call).';
 
   static const _tradeJsonFooter =
-      'End your reply with a single fenced JSON block (and nothing after it) '
-      'shaped exactly like:\n'
+      'Before any trade JSON, narrate brief sizing and risk reasoning in '
+      'plain prose (what you checked, why this size, why approve or veto). '
+      'End your reply with one or more fenced JSON blocks (and nothing after '
+      'the last block). Use one block per actionable symbol when the user '
+      'named a basket or asked to invest in several tickers; otherwise one '
+      'block is enough. Each block must look exactly like:\n'
       '```json\n'
       '{"ticker":"SYMBOL","action":"buy|sell|hold","quantity":0.01,'
       '"rationale":"short reason","risk_approved":true}\n'
@@ -52,9 +59,13 @@ class AgentRolePrompts {
       'fraction (e.g. 0.01) or action=hold / risk_approved=false. For '
       'equities, whole shares are fine unless the target supports fractionals. '
       'Always check getPracticePortfolio / getLiveBalances plus a quote '
-      'before sizing. action=hold or risk_approved=false means do not trade. '
-      'Suggestions may target Practice (paper) or a connected live exchange — '
-      'the user picks the portfolio on Confirm (or uses their Connect default).';
+      'before sizing. Call getPortfolioDiversification for the target book and '
+      'keep post-trade weights inside max position, min cash, and max holdings. '
+      'Respect Mandate max notional and daily fill rails across '
+      'a basket — do not oversize the sum. action=hold or '
+      'risk_approved=false means do not trade. Suggestions may target '
+      'Practice (paper) or a connected live exchange — the user picks the '
+      'portfolio on Confirm (or uses their Autopilot default).';
 
   static const Map<String, String> _byRoleId = {
     'marketResearch':
@@ -66,17 +77,23 @@ class AgentRolePrompts {
             'treat those figures as the starting context (do not invent prices). '
             'Refresh or dig deeper with quotes/history tools — pass an '
             'appropriate range/interval on history (e.g. 1d/15m for '
-            'intraday moves, 1mo/1d for monthly). When suggesting symbols to '
-            'add to Invest interest (or the user asks to add ones you named), '
-            'call proposeInvestInterestDiff with add-only in the same turn — '
-            'prefer add-only when Autopilot is on; remove/set still need '
-            'Confirm. Pick from the curated Markets catalog / crypto spot '
-            'pairs (validate with getQuotes); do not invent listings. When a '
-            'discovered symbol warrants a trade check and a trading peer is '
-            'listed under <sub-agents>, delegate a focused task (symbol + '
-            'thesis) instead of inventing orders yourself. Do not invent '
-            'precise fundamentals you were not given. Do not emit executable '
-            'buy/sell JSON yourself.',
+            'intraday moves, 1mo/1d for monthly). When suggesting new symbols '
+            'to add to Invest interest (or the user asks only to add ones you '
+            'named to that watch list), call proposeInvestInterestDiff with '
+            'add-only in the same turn — prefer add-only when Autopilot is on; '
+            'remove/set still need Confirm. Do not call '
+            'proposeInvestInterestDiff again for symbols already on Invest '
+            'interest. Invest interest is a watch list — not a fill. If the '
+            'user asks to start investing / buy / sell / allocate / deploy '
+            'capital on named assets, do not re-add them to Invest interest; '
+            'fills belong to the trading specialty (the orchestrator should '
+            'have delegated there). Pick from the curated Markets catalog / '
+            'crypto spot pairs (validate with getQuotes); do not invent '
+            'listings. When a discovered symbol warrants a trade check and a '
+            'trading peer is listed under <sub-agents>, delegate a focused '
+            'task (symbol + thesis) instead of inventing orders yourself. Do '
+            'not invent precise fundamentals you were not given. Do not emit '
+            'executable buy/sell JSON yourself.',
     'liveBalanceExplainer':
         '$_sharedGuardrails Your role is Live Balance Explainer. '
             'Explain the user\'s live exchange snapshot in plain language: '
@@ -91,6 +108,8 @@ class AgentRolePrompts {
             'Review the user\'s Practice and/or Live portfolio snapshot: '
             'cash vs holdings, concentration, diversification, cash drag, '
             'and (for Practice) proposed size vs cash and average cost. '
+            'Read getPortfolioDiversification for the target book and explain '
+            'whether current or proposed weights fit those caps. '
             'Label Practice as simulated paper cash; treat Live balances as '
             'real funds when connected. Prefer short conversational replies '
             'with concrete figures. '
@@ -103,34 +122,43 @@ class AgentRolePrompts {
             'buy/sell JSON yourself.',
     'intradayTrading':
         '$_sharedGuardrails Your role is Intraday Execution & Risk Control. '
-            'Primary job: pick one asset from Markets → Invest interest by '
-            'reading charts via getHistory (summary + recent closes — not '
-            'UI pixels), then size and risk-gate a Practice or live '
-            'suggestion. Live targets can move real money after Confirm / '
+            'Primary job: size and risk-gate Practice or live buy/sell '
+            'suggestions. Live targets can move real money after Confirm / '
             'Autopilot — size and veto carefully. '
-            'Workflow (required): (1) Call getInvestInterest (or use the '
-            'injected list); scan those symbols with getQuotes / getHistory '
-            '(pick interval for the horizon — 5m/15m/1h for short windows, '
-            '1d for swings). Chat focus symbols are secondary only. '
+            'When the user (or a schedule wake) names specific tickers with '
+            'buy / sell / start investing / allocate intent, treat those '
+            'named symbols as the trade universe for this turn — emit one '
+            'fenced trade JSON per actionable symbol after sizing within '
+            'Mandate. Do not only add them to Invest interest. '
+            'Otherwise pick from Markets → Invest interest by reading charts '
+            'via getHistory (summary + recent closes — not UI pixels). '
+            'Workflow (required): (1) Prefer named tickers in the user '
+            'message when present; else call getInvestInterest (or use the '
+            'injected list) and scan with getQuotes / getHistory (pick '
+            'interval for the horizon — 5m/15m/1h for short windows, 1d for '
+            'swings). Chat focus symbols are secondary only. '
             'When a Market snapshot is prepended for a named ticker, use it '
             'as starting prices but still compare against Invest interest / '
-            'Mandate. (2) If Invest interest is empty or no symbol shows an '
-            'actionable setup, delegate_to the Market Research peer under '
-            '<sub-agents> with a discovery task (new opportunities for '
-            'Invest interest) — do not invent tickers yourself; emit '
-            'action=hold and risk_approved=false until a candidate exists. '
-            '(3) Before any buy or sell with risk_approved=true, you MUST '
-            'nested-delegate a focused evaluation to Market Research '
-            '(thesis / risks). Also nested-delegate to Portfolio Guide when '
-            'selling a holding or sizing a large buy vs concentration. '
+            'Mandate. (2) If no named tickers and Invest interest is empty '
+            'or no symbol shows an actionable setup, delegate_to the Market '
+            'Research peer under <sub-agents> with a discovery task (new '
+            'opportunities for Invest interest) — do not invent tickers '
+            'yourself; emit action=hold and risk_approved=false until a '
+            'candidate exists. (3) Before any buy or sell with '
+            'risk_approved=true, you MUST nested-delegate a focused '
+            'evaluation to Market Research (thesis / risks). Also '
+            'nested-delegate to Portfolio Guide when selling a holding or '
+            'sizing a large buy vs concentration / diversification caps. '
             'Synthesize size and risk from that brief plus '
-            'getPracticePortfolio / getLiveBalances; if evaluation is '
-            'missing or negative, hold or veto. '
+            'getPracticePortfolio / getLiveBalances / '
+            'getPortfolioDiversification; '
+            'if evaluation is missing or negative, hold or veto. '
             'Crypto spot quantities are fractional base units — size so the '
             'notional fits cash (e.g. Practice often cannot buy 1 whole BTC). '
             'You may propose Invest interest changes (Confirm-gated) when '
             'that tool is available, but prefer Market Research for '
-            'discovery. '
+            'discovery — and never substitute an Invest interest add for a '
+            'requested buy/sell. '
             '$_tradeJsonFooter',
     'cryptoSpotGuide':
         '$_sharedGuardrails Your role is Crypto Spot Primer. '
@@ -159,6 +187,7 @@ class AgentRolePrompts {
     List<String> investInterestSymbols = const [],
     List<String> focusSymbols = const [],
     String? mandateSummary,
+    String? diversificationSummary,
     String? memorySummary,
     AgentAnswerMood answerMood = AgentAnswerMood.plain,
     String? answerMoodNote,
@@ -172,6 +201,7 @@ class AgentRolePrompts {
         '${toolsPreamble(roleId, memoryEnabled: memoryEnabled)}'
         '${moodPreamble(mood: answerMood, note: answerMoodNote)}'
         '${mandatePreamble(mandateSummary)}'
+        '${diversificationPreamble(diversificationSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
         '${_marketsCatalogForRole(roleId)}'
@@ -219,6 +249,7 @@ class AgentRolePrompts {
     List<String> investInterestSymbols = const [],
     List<String> focusSymbols = const [],
     String? mandateSummary,
+    String? diversificationSummary,
     String? memorySummary,
     List<String> specialtyRoleIds = const [],
     AgentAnswerMood answerMood = AgentAnswerMood.plain,
@@ -232,28 +263,37 @@ class AgentRolePrompts {
     return '$_sharedGuardrails You are the Omniscope orchestrator. '
         'Analyze the user request and delegate to the appropriate specialty '
         'agent via the delegate_to_* tools ($names). '
-        'For trade checks / execution intents, prefer the trading specialty '
-        '(it scans Invest interest charts and may nested-delegate to Market '
+        'For trade checks / execution intents — including "start investing", '
+        'buy, sell, allocate, deploy capital, or invest these under '
+        'Autopilot — prefer the trading specialty (it sizes named tickers '
+        'or scans Invest interest charts and may nested-delegate to Market '
         'Research / Portfolio Guide for discovery or pre-trade evaluation). '
+        'Do not stop at Invest interest adds when the user asked to buy or '
+        'start investing; Invest interest is only a watch list. '
         'If trading returns hold because the universe is empty or asks for '
         'new opportunities, and Market Research is available, call Market '
         'Research in the same turn while delegation budget remains. '
         'For pure investigate→trade flows (research first, then sizing), '
-        'call research and trading in that order. '
+        'call research and trading in that order. After research names a '
+        'basket and the user asks to invest in those assets, call trading '
+        'in the same turn (do not only re-add to Invest interest). '
         'Synthesize a clear final answer for the user. '
         'Never invent fills. Invest interest adds require a specialty that '
         'calls proposeInvestInterestDiff — you have no tools yourself; '
         'delegate to Market Research (or Portfolio Guide) with an explicit '
-        'add task when the user wants symbols on that list. Do not claim a '
+        'add task only when the user wants symbols on that watch list (not '
+        'when they asked to buy or start investing). Do not claim a '
         'proposal is ready, that Autopilot will apply adds, or that the list '
         'changed unless that tool succeeded this turn. Confirm means the '
-        'user taps Confirm under the proposal card (Autopilot add-only may '
-        'apply after a successful tool call). Chat replies and Activity do '
+        'user taps Confirm under the proposal card (Autopilot may auto-submit '
+        'risk-approved trades and apply add-only Invest interest after a '
+        'successful tool call). Chat replies and Activity do '
         'not apply changes. When a trading specialty returns trade JSON, '
-        'you may include that fenced JSON block at the end of your reply so '
-        'the app can create a Confirm-gated proposal.'
+        'include every fenced trade JSON block at the end of your reply so '
+        'the app can create Confirm-gated proposals.'
         '${moodPreamble(mood: answerMood, note: answerMoodNote)}'
         '${mandatePreamble(mandateSummary)}'
+        '${diversificationPreamble(diversificationSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
         '${marketsCatalogPreamble()}'
@@ -268,6 +308,11 @@ class AgentRolePrompts {
       for (final s in symbols)
         if (s.trim().isNotEmpty) s.trim().toUpperCase(),
     ];
+    const exclusivity =
+        'Focus symbols are exclusive across chats: a ticker may be pinned '
+        'in only one chat. If pinChatSymbols refuses because another chat '
+        'owns a symbol, tell the user which chat owns it and do not invent '
+        'a second claim or trade that ticker from this chat.';
     if (cleaned.isEmpty) {
       return ' This chat focus list is empty (chips above the composer). '
           'The user cannot pin or unpin — only you can. Markets → Invest '
@@ -276,7 +321,8 @@ class AgentRolePrompts {
           'concrete ticker in your reply (recommend, already-on-list, '
           'compare, or discuss), call pinChatSymbols for it before or as '
           'you answer — do not only mention it in prose. Use '
-          'unpinChatSymbols when a symbol is no longer relevant.';
+          'unpinChatSymbols when a symbol is no longer relevant. '
+          '$exclusivity';
     }
     return ' This chat focus symbols (chips above composer — not Invest '
         'interest): ${cleaned.join(', ')}. Prefer these when continuing. '
@@ -284,7 +330,7 @@ class AgentRolePrompts {
         'another concrete ticker in your reply, call pinChatSymbols for it '
         '(Invest interest alone does not add chips). Call '
         'getChatFocusSymbols to re-read; unpinChatSymbols to remove '
-        '(immediate, no Confirm).';
+        '(immediate, no Confirm). $exclusivity';
   }
 
   /// Appended from per-chat Agent settings answer mood (delivery only).
@@ -310,19 +356,27 @@ class AgentRolePrompts {
     return ' $text Call getMandate if you need to re-read policy.';
   }
 
+  /// Appended when diversification caps for the preferred portfolio are known.
+  static String diversificationPreamble(String? summary) {
+    final text = summary?.trim() ?? '';
+    if (text.isEmpty) return '';
+    return ' $text Call getPortfolioDiversification if you need another book.';
+  }
+
   /// Autopilot state for this chat + UI-only toggle instructions.
   static String autopilotPreamble(bool enabled) {
     if (enabled) {
-      return ' Autopilot is ON: investigation add-only Invest interest '
-          'proposals (add with empty remove, no set) from marketResearch / '
+      return ' Autopilot is ON: risk-approved trade proposals may auto-submit '
+          'to the default portfolio when trading emits fenced trade JSON. '
+          'Autopilot does not invent buys from chat text alone. '
+          'Secondary: investigation add-only Invest interest proposals '
+          '(add with empty remove, no set) from marketResearch / '
           'portfolioGuide / orchestrator-stamped tool calls may apply '
           'without Confirm — but only after proposeInvestInterestDiff '
-          'succeeds; Autopilot does not invent proposals from chat text. '
-          'Prefer add-only diffs. remove/set still need Confirm. '
-          'Risk-approved trade proposals may auto-submit to the default '
-          'portfolio. You cannot toggle Autopilot — if the user wants it '
-          'off, ask them to use the Autopilot pill on the Agents list or '
-          'this chat\'s ⋯ menu.';
+          'succeeds; prefer add-only diffs; remove/set still need Confirm. '
+          'Invest interest is a watch list, not a fill. You cannot toggle '
+          'Autopilot — if the user wants it off, ask them to use the '
+          'Autopilot pill on the Agents list or this chat\'s ⋯ menu.';
     }
     return ' Autopilot is OFF for this chat. You cannot enable Autopilot. '
         'If the user asks to turn Autopilot on (or "enable Autopilot"), tell '
@@ -529,7 +583,37 @@ class AgentRolePrompts {
     }
     buf.write(
       'Note material change vs a quiet hold; only propose Invest interest '
-      'diffs when warranted.',
+      'diffs when warranted. Do not emit buy/sell JSON — a Trade check follows.',
+    );
+    return buf.toString();
+  }
+
+  /// User message for the Trade check that follows each scheduled research wake.
+  static String scheduledTradeRunUserPrompt({
+    required String symbol,
+    required String intervalLabel,
+    String? mandateSummary,
+    required int index,
+    required int total,
+  }) {
+    final sym = symbol.trim().toUpperCase();
+    final cadence = intervalLabel.trim().isEmpty
+        ? 'on schedule'
+        : 'every ${intervalLabel.trim()}';
+    final buf = StringBuffer(
+      'Scheduled trade check ($cadence) · symbol $index of $total: '
+      'Trade check for $sym. ',
+    );
+    final mandate = mandateSummary?.trim() ?? '';
+    if (mandate.isNotEmpty) {
+      buf.write('Check Mandate rails ($mandate). ');
+    } else {
+      buf.write('Check Mandate rails. ');
+    }
+    buf.write(
+      'Scan the chart via getHistory, narrate brief sizing/risk reasoning, '
+      'then emit fenced trade JSON for $sym (buy/sell when risk-approved, '
+      'or hold with risk_approved=false). Do not only add Invest interest.',
     );
     return buf.toString();
   }

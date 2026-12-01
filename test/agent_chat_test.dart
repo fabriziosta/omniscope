@@ -215,6 +215,49 @@ void main() {
       );
     });
 
+    test('proposalIds round-trip and pending check covers all ids', () async {
+      final store = await memoryConfig();
+      final repo = AgentChatRepository(store: store);
+      await repo.load();
+
+      final created = await repo.createChat(title: 'Basket');
+      await repo.append(
+        chatId: created.chatId,
+        message: AgentChatMessage(
+          id: 'msg_multi',
+          role: AgentChatRole.assistant,
+          content: 'Two trades',
+          createdAt: DateTime.utc(2026, 1, 2),
+          proposalIds: const ['tp_a', 'tp_b'],
+        ),
+      );
+
+      final reloaded = AgentChatRepository(store: store);
+      await reloaded.load();
+      final msg = reloaded.threadFor(created.chatId).messages.single;
+      expect(msg.proposalIds, ['tp_a', 'tp_b']);
+      expect(msg.proposalId, 'tp_a');
+      expect(msg.toJson()['proposalIds'], ['tp_a', 'tp_b']);
+      expect(msg.toJson()['proposalId'], 'tp_a');
+      expect(
+        reloaded.threadHasPendingProposal(
+          created.chatId,
+          isPending: (id) => id == 'tp_b',
+        ),
+        isTrue,
+      );
+
+      // Legacy single proposalId still loads into proposalIds.
+      final legacy = AgentChatMessage.fromJson({
+        'id': 'm1',
+        'role': 'assistant',
+        'content': 'x',
+        'createdAt': '2026-01-01T00:00:00.000Z',
+        'proposalId': 'legacy_1',
+      });
+      expect(legacy.proposalIds, ['legacy_1']);
+    });
+
     test('clearAllThreads wipes every chat', () async {
       final store = await memoryConfig();
       final repo = AgentChatRepository(store: store);
@@ -738,10 +781,46 @@ void main() {
           id: 'a3',
           role: AgentChatRole.assistant,
           content: 'Hi',
-          createdAt: DateTime.utc(2026, 1, 1),
+          createdAt: sentAt,
         ).generationMetaLabel,
-        isNull,
+        whenLabel,
       );
+      expect(
+        AgentChatMessage(
+          id: 'u1',
+          role: AgentChatRole.user,
+          content: 'Hello',
+          createdAt: sentAt,
+        ).generationMetaLabel,
+        whenLabel,
+      );
+      expect(
+        AgentChatMessage.stripLinkedProposalJson(
+          'Notes\n\n```json\n{"ticker":"SPY","action":"buy","quantity":1,'
+          '"rationale":"x","risk_approved":true}\n```\n',
+        ),
+        'Notes',
+      );
+    });
+
+    test('appendOperation adds a dated system timeline row', () async {
+      final store = await memoryConfig();
+      final chats = AgentChatRepository(store: store);
+      await chats.load();
+      final chat = await chats.createChat(title: 'Ops');
+      await chats.appendOperation(
+        chatId: chat.chatId,
+        content: 'Proposed Buy 1 SPY',
+        proposalIds: const ['tp_1'],
+      );
+      final messages = chats.threadFor(chat.chatId).messages;
+      expect(messages, hasLength(1));
+      expect(messages.single.isOperation, isTrue);
+      expect(messages.single.kind, AgentChatMessageKind.operation);
+      expect(messages.single.role, AgentChatRole.system);
+      expect(messages.single.content, 'Proposed Buy 1 SPY');
+      expect(messages.single.proposalIds, ['tp_1']);
+      expect(messages.single.generationMetaLabel, isNotNull);
     });
   });
 }

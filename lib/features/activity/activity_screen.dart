@@ -13,10 +13,13 @@ import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal.dart';
 import '../../data/agents/trade_proposal_repository.dart';
+import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/market_data_client.dart';
 import '../../data/notifications/app_notification.dart';
 import '../../data/notifications/app_notification_repository.dart';
 import '../../data/portfolio/portfolio_repository.dart';
+import '../../data/portfolio/portfolio_settings_repository.dart';
+import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/trading/trade_executor.dart';
 import '../../data/trading/trade_proposal_actions.dart';
 import '../../widgets/agent_pnl_strip.dart';
@@ -73,8 +76,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   String? _selectedProposalId;
   String? _filterPortfolioId;
   TradeProposalStatus? _filterStatus;
-
-  _ActivityFilteredListsCache? _filteredListsCache;
+  var _wasActivityTab = false;
 
   static const _statusFilters = <TradeProposalStatus?>[
     null,
@@ -104,7 +106,23 @@ class _ActivityScreenState extends State<ActivityScreen> {
     super.dispose();
   }
 
-  void _onShellNavChanged() => _maybeApplyActivityDeepLink();
+  void _onShellNavChanged() {
+    _maybeApplyActivityDeepLink();
+    _refreshWhenActivityTabFocused();
+  }
+
+  /// Force a rebuild when landing on Activity so lists match repos even if a
+  /// prior off-tab frame was skipped.
+  void _refreshWhenActivityTabFocused() {
+    final shellNav = _shellNav;
+    if (shellNav == null || !mounted) return;
+    final active =
+        shellNav.tabIndex == ShellNavigationController.activityTabIndex;
+    if (active && !_wasActivityTab) {
+      setState(() {});
+    }
+    _wasActivityTab = active;
+  }
 
   void _maybeApplyActivityDeepLink() {
     if (!mounted) return;
@@ -211,6 +229,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
       tradeExecutor: context.read<TradeExecutor>(),
       marketData: context.read<MarketDataClient>(),
       portfolio: context.read<PortfolioRepository>(),
+      portfolioSettings: context.read<PortfolioSettingsRepository>(),
+      cryptoRegistry: context.read<CryptoExchangeRegistry>(),
+      brokerRegistry: context.read<BrokerExchangeRegistry>(),
       chats: context.read<AgentChatRepository>(),
       notifications: context.read<AppNotificationRepository>(),
     );
@@ -297,16 +318,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
     required TradeProposalRepository proposals,
     required InvestInterestProposalRepository investInterest,
   }) {
-    final key = _ActivityFilteredListsCacheKey(
-      tradeFingerprint: _tradeProposalFingerprint(proposals.proposals),
-      investFingerprint:
-          _investInterestProposalFingerprint(investInterest.proposals),
-      filterPortfolioId: _filterPortfolioId,
-      filterStatus: _filterStatus,
-    );
-    final cached = _filteredListsCache;
-    if (cached != null && cached.key == key) return cached.lists;
-
+    // Recompute every build — a fingerprint cache previously returned stale
+    // list snapshots when Invest interest diffs changed without id/status
+    // changing (and delete appeared to "fix" it by busting the key).
     final pending = [
       for (final p in proposals.pendingActionable)
         if (_matchesFilters(p)) p,
@@ -325,7 +339,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
             _matchesInvestInterestFilters(p))
           p,
     ];
-  final pendingNonActionable = [
+    final pendingNonActionable = [
       for (final p in proposals.proposals)
         if (p.status == TradeProposalStatus.pending &&
             (p.side == TradeProposalSide.hold || p.quantity <= 0) &&
@@ -334,14 +348,12 @@ class _ActivityScreenState extends State<ActivityScreen> {
     ];
     final historyTrades = [...history, ...pendingNonActionable];
 
-    final lists = _ActivityFilteredLists(
+    return _ActivityFilteredLists(
       pending: pending,
       pendingInvestInterest: pendingInvestInterest,
       historyTrades: historyTrades,
       investInterestHistory: investInterestHistory,
     );
-    _filteredListsCache = _ActivityFilteredListsCache(key: key, lists: lists);
-    return lists;
   }
 
   bool _matchesInvestInterestFilters(InvestInterestProposal p) {
@@ -926,75 +938,4 @@ class _ActivityFilteredLists {
   final List<InvestInterestProposal> pendingInvestInterest;
   final List<TradeProposal> historyTrades;
   final List<InvestInterestProposal> investInterestHistory;
-}
-
-class _ActivityFilteredListsCacheKey {
-  const _ActivityFilteredListsCacheKey({
-    required this.tradeFingerprint,
-    required this.investFingerprint,
-    required this.filterPortfolioId,
-    required this.filterStatus,
-  });
-
-  final String tradeFingerprint;
-  final String investFingerprint;
-  final String? filterPortfolioId;
-  final TradeProposalStatus? filterStatus;
-
-  @override
-  bool operator ==(Object other) {
-    return other is _ActivityFilteredListsCacheKey &&
-        tradeFingerprint == other.tradeFingerprint &&
-        investFingerprint == other.investFingerprint &&
-        filterPortfolioId == other.filterPortfolioId &&
-        filterStatus == other.filterStatus;
-  }
-
-  @override
-  int get hashCode => Object.hash(
-        tradeFingerprint,
-        investFingerprint,
-        filterPortfolioId,
-        filterStatus,
-      );
-}
-
-class _ActivityFilteredListsCache {
-  const _ActivityFilteredListsCache({
-    required this.key,
-    required this.lists,
-  });
-
-  final _ActivityFilteredListsCacheKey key;
-  final _ActivityFilteredLists lists;
-}
-
-String _tradeProposalFingerprint(List<TradeProposal> items) {
-  final buf = StringBuffer('${items.length}');
-  for (final p in items) {
-    buf
-      ..write('|')
-      ..write(p.id)
-      ..write(':')
-      ..write(p.status.index)
-      ..write(':')
-      ..write(p.exchangeId)
-      ..write(':')
-      ..write(p.side.index)
-      ..write(':')
-      ..write(p.quantity);
-  }
-  return buf.toString();
-}
-
-String _investInterestProposalFingerprint(List<InvestInterestProposal> items) {
-  final buf = StringBuffer('${items.length}');
-  for (final p in items) {
-    buf
-      ..write('|')
-      ..write(p.id)
-      ..write(':')
-      ..write(p.status.index);
-  }
-  return buf.toString();
 }

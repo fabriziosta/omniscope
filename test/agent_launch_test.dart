@@ -20,6 +20,7 @@ import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/market/models.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
+import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
 import 'package:omniscope/data/settings/data_source_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
 import 'package:omniscope/data/settings/favorites_repository.dart';
@@ -237,6 +238,8 @@ void main() {
     await dataSources.load();
     final portfolio = PortfolioRepository(store: store);
     await portfolio.load();
+    final portfolioSettings = PortfolioSettingsRepository(store: store);
+    await portfolioSettings.load();
     final favorites = FavoritesRepository(store: store);
     await favorites.load();
     const cryptoRegistry = CryptoExchangeRegistry([]);
@@ -269,6 +272,7 @@ void main() {
       cryptoRegistry: cryptoRegistry,
       dataSources: dataSources,
       portfolio: portfolio,
+      portfolioSettings: portfolioSettings,
       favorites: favorites,
       secrets: secrets,
       llmRuntime: llmRuntime,
@@ -295,6 +299,9 @@ void main() {
           Provider<TradeExecutor>.value(value: tradeExecutor),
           ChangeNotifierProvider<DataSourceSettings>.value(value: dataSources),
           ChangeNotifierProvider<PortfolioRepository>.value(value: portfolio),
+          ChangeNotifierProvider<PortfolioSettingsRepository>.value(
+            value: portfolioSettings,
+          ),
           ChangeNotifierProvider<FavoritesRepository>.value(value: favorites),
           ChangeNotifierProvider<AgentsRepository>.value(value: agents),
           ChangeNotifierProvider<LlmRuntimeSettings>.value(value: llmRuntime),
@@ -495,6 +502,19 @@ void main() {
     );
     expect(chats.threads.length, 1);
     expect(chats.threads.single.title, 'Investigate asset AAPL');
+    expect(chats.threads.single.focusSymbols, ['AAPL']);
+
+    // Trade check for the same symbol reuses the owner chat (no second claim).
+    await tester.tap(find.text('Launch trade'));
+    await expectComposerDraft(
+      tester,
+      roleId: 'intradayTrading',
+      symbol: 'AAPL',
+      agentCallCount: harness.agentCallCount,
+    );
+    expect(chats.threads.length, 1);
+    expect(chats.threads.single.title, 'Investigate asset AAPL');
+    expect(chats.chatOwningFocusSymbol('AAPL')!.chatId, chats.threads.single.chatId);
 
     await tester.tap(find.text('Launch trade'));
     await expectComposerDraft(
@@ -503,28 +523,7 @@ void main() {
       symbol: 'AAPL',
       agentCallCount: harness.agentCallCount,
     );
-    expect(chats.threads.length, 2);
-    expect(
-      chats.threads.map((t) => t.title),
-      containsAll([
-        'Investigate asset AAPL',
-        'Trade check for AAPL',
-      ]),
-    );
-
-    // Second Trade check reuses the empty intent chat (no duplicate).
-    await tester.tap(find.text('Launch trade'));
-    await expectComposerDraft(
-      tester,
-      roleId: 'intradayTrading',
-      symbol: 'AAPL',
-      agentCallCount: harness.agentCallCount,
-    );
-    expect(chats.threads.length, 2);
-    expect(
-      chats.threads.where((t) => t.title == 'Trade check for AAPL').length,
-      1,
-    );
+    expect(chats.threads.length, 1);
 
     await tester.tap(find.text('Launch portfolio review'));
     await expectComposerDraft(
@@ -532,10 +531,13 @@ void main() {
       roleId: 'portfolioGuide',
       agentCallCount: harness.agentCallCount,
     );
-    expect(chats.threads.length, 3);
+    expect(chats.threads.length, 2);
     expect(
       chats.threads.map((t) => t.title),
-      contains('Portfolio review for Practice'),
+      containsAll([
+        'Investigate asset AAPL',
+        'Portfolio review for Practice',
+      ]),
     );
   });
 }

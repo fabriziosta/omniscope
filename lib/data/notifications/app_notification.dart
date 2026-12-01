@@ -6,6 +6,9 @@ enum AppNotificationKind {
   scheduledRunFailed,
   autopilotRiskHalt,
 
+  /// New assistant reply while the user is on another shell tab.
+  agentChatReply,
+
   /// Sticky setup reminder when no LLM API key is configured.
   configureAgents,
 }
@@ -17,6 +20,7 @@ extension AppNotificationKindX on AppNotificationKind {
         AppNotificationKind.scheduledAutopilotDone => 'Autopilot',
         AppNotificationKind.scheduledRunFailed => 'Scheduled failed',
         AppNotificationKind.autopilotRiskHalt => 'Autopilot halted',
+        AppNotificationKind.agentChatReply => 'Agent reply',
         AppNotificationKind.configureAgents => 'Setup',
       };
 

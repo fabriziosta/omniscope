@@ -40,6 +40,7 @@ abstract final class UserConfigMigrations {
     await chats.migrateGlobalAutopilotIfNeeded(agentApp);
     await chats.migrateGlobalMandateIfNeeded();
     await chats.migrateGlobalAgentSettingsIfNeeded(agentApp);
+    await chats.migrateGlobalScheduleIfNeeded(agentApp);
     await chats.stripLegacyRoleIdKeys();
     await agents.clearLegacyConnectionsAfterMigration();
 

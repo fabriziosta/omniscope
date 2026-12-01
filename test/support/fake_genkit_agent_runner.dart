@@ -9,6 +9,8 @@ GenkitAgentRunner fakeGenkitAgentRunner({
   String reply = 'Test agent reply.',
   String Function(String lastUser)? replyFor,
   Map<String, dynamic>? Function(String lastUser)? delegatedTradeJsonFor,
+  List<Map<String, dynamic>> Function(String lastUser)?
+      delegatedTradeJsonListFor,
   List<String> Function(String lastUser)? delegatedRoleIdsFor,
 }) {
   return GenkitAgentRunner(
@@ -21,18 +23,29 @@ GenkitAgentRunner fakeGenkitAgentRunner({
     }) async {
       final last = messages.isEmpty ? '' : messages.last.content;
       final text = replyFor != null ? replyFor(last) : reply;
-      final tradeJson =
-          delegatedTradeJsonFor != null ? delegatedTradeJsonFor(last) : null;
+      final tradeList = delegatedTradeJsonListFor != null
+          ? delegatedTradeJsonListFor(last)
+          : null;
+      final tradeJson = tradeList == null || tradeList.isEmpty
+          ? (delegatedTradeJsonFor != null
+              ? delegatedTradeJsonFor(last)
+              : null)
+          : null;
+      final maps = tradeList != null && tradeList.isNotEmpty
+          ? tradeList
+          : (tradeJson != null
+              ? <Map<String, dynamic>>[tradeJson]
+              : const <Map<String, dynamic>>[]);
       final roleIds = delegatedRoleIdsFor != null
           ? delegatedRoleIdsFor(last)
-          : (tradeJson != null
+          : (maps.isNotEmpty
               ? const ['intradayTrading']
               : const <String>[]);
       return GenkitAgentTurnResult(
         reply: text,
-        delegatedTradeJson: tradeJson,
+        delegatedTradeJsonList: maps,
         delegatedTradeRoleId:
-            tradeJson != null ? 'intradayTrading' : null,
+            maps.isNotEmpty ? 'intradayTrading' : null,
         delegatedRoleIds: roleIds,
       );
     },

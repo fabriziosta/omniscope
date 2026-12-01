@@ -64,7 +64,7 @@ class ProposalTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$roleTitle · ${proposal.status.dashboardLabel} · '
+                        '$roleTitle · ${proposal.activityStatusLabel} · '
                         '$portfolioLabel · $timeLabel',
                         style: theme.textTheme.muted.copyWith(
                           color: mutedColor,

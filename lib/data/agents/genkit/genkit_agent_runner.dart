@@ -15,20 +15,41 @@ import 'omniscope_agent_tools.dart';
 
 /// Result of one in-process Genkit chat turn.
 class GenkitAgentTurnResult {
-  const GenkitAgentTurnResult({
+  GenkitAgentTurnResult({
     required this.reply,
-    this.delegatedTradeJson,
+    Map<String, dynamic>? delegatedTradeJson,
+    List<Map<String, dynamic>>? delegatedTradeJsonList,
     this.delegatedTradeRoleId,
     this.delegatedRoleIds = const [],
-  });
+  }) : delegatedTradeJsonList = _normalizeTradeJsonList(
+          list: delegatedTradeJsonList,
+          single: delegatedTradeJson,
+        );
+
+  static List<Map<String, dynamic>> _normalizeTradeJsonList({
+    List<Map<String, dynamic>>? list,
+    Map<String, dynamic>? single,
+  }) {
+    if (list != null && list.isNotEmpty) {
+      return List<Map<String, dynamic>>.unmodifiable(list);
+    }
+    if (single != null) {
+      return List<Map<String, dynamic>>.unmodifiable([single]);
+    }
+    return const [];
+  }
 
   /// Orchestrator final text (user-visible).
   final String reply;
 
-  /// Trade JSON extracted from a delegated `intradayTrading` sub-agent, if any.
-  final Map<String, dynamic>? delegatedTradeJson;
+  /// All trade JSON maps from trading delegation and/or the final reply.
+  final List<Map<String, dynamic>> delegatedTradeJsonList;
 
-  /// Role that produced [delegatedTradeJson] (usually `intradayTrading`).
+  /// First trade JSON (legacy single-proposal callers).
+  Map<String, dynamic>? get delegatedTradeJson =>
+      delegatedTradeJsonList.isEmpty ? null : delegatedTradeJsonList.first;
+
+  /// Role that produced trade JSON (usually `intradayTrading`).
   final String? delegatedTradeRoleId;
 
   /// Specialty role ids the `agents()` middleware delegated to this turn.
@@ -181,6 +202,7 @@ class GenkitAgentRunner {
             investInterestSymbols: toolDeps.investInterestSymbols,
             focusSymbols: toolDeps.focusSymbols,
             mandateSummary: toolDeps.mandate?.toAgentSummary(),
+            diversificationSummary: _diversificationSummary(toolDeps),
             memorySummary: toolDeps.memorySummary,
             answerMood: toolDeps.answerMood,
             answerMoodNote: toolDeps.answerMoodNote,
@@ -214,6 +236,7 @@ class GenkitAgentRunner {
           investInterestSymbols: toolDeps.investInterestSymbols,
           focusSymbols: toolDeps.focusSymbols,
           mandateSummary: toolDeps.mandate?.toAgentSummary(),
+          diversificationSummary: _diversificationSummary(toolDeps),
           memorySummary: toolDeps.memorySummary,
           specialtyRoleIds: [for (final s in specialties) s.roleId],
           answerMood: toolDeps.answerMood,
@@ -253,18 +276,21 @@ class GenkitAgentRunner {
       final delegatedRoleIds = AgentPeerDelegation.extractDelegatedRoleIds(
         toolOutputs,
       );
-      final delegatedJson = AgentPeerDelegation.extractDelegatedTradeJson(
+      final delegatedMaps = AgentPeerDelegation.extractAllDelegatedTradeJson(
         toolOutputs,
       );
-
       // Also accept trade JSON in the orchestrator reply when it forwards it.
-      final replyJson = TradeProposalParser.extractJsonMap(text);
-      final tradeJson = delegatedJson ?? replyJson;
+      final replyMaps = TradeProposalParser.extractAllJsonMaps(text);
+      final tradeMaps = TradeProposalParser.dedupeTradeMaps([
+        ...delegatedMaps,
+        ...replyMaps,
+      ]);
 
       return GenkitAgentTurnResult(
         reply: text,
-        delegatedTradeJson: tradeJson,
-        delegatedTradeRoleId: tradeJson != null ? 'intradayTrading' : null,
+        delegatedTradeJsonList: tradeMaps,
+        delegatedTradeRoleId:
+            tradeMaps.isNotEmpty ? 'intradayTrading' : null,
         delegatedRoleIds: delegatedRoleIds,
       );
     } on GenkitAgentException {
@@ -342,6 +368,15 @@ class GenkitAgentRunner {
       }
     }
     return out;
+  }
+
+  static String? _diversificationSummary(OmniscopeAgentToolDeps toolDeps) {
+    final resolve = toolDeps.diversificationForPortfolio;
+    if (resolve == null) return null;
+    final id = toolDeps.preferredPortfolioId?.trim().isNotEmpty == true
+        ? toolDeps.preferredPortfolioId!.trim()
+        : 'practice';
+    return resolve(id).toAgentSummary(portfolioId: id);
   }
 }
 

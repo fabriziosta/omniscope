@@ -1,6 +1,7 @@
 import '../../core/formatting.dart';
 import '../settings/mandate_settings.dart';
 import 'chat_agent_settings.dart';
+import 'models.dart';
 import 'genkit/agent_peer_delegation.dart';
 
 /// Who wrote a chat turn.
@@ -19,31 +20,57 @@ extension AgentChatRoleX on AgentChatRole {
   }
 }
 
-/// How the user turn was created.
+/// How the user turn was created (or an in-chat operation timeline row).
 enum AgentChatMessageKind {
   freeform,
   run,
+
+  /// Muted system row for proposal lifecycle (proposed / filled / dismissed).
+  operation,
 }
 
 extension AgentChatMessageKindX on AgentChatMessageKind {
   static AgentChatMessageKind parse(String? raw) {
     if (raw == 'run') return AgentChatMessageKind.run;
+    if (raw == 'operation') return AgentChatMessageKind.operation;
     return AgentChatMessageKind.freeform;
   }
 }
 
 class AgentChatMessage {
-  const AgentChatMessage({
+  AgentChatMessage({
     required this.id,
     required this.role,
     required this.content,
     required this.createdAt,
     this.kind = AgentChatMessageKind.freeform,
-    this.proposalId,
+    String? proposalId,
+    List<String>? proposalIds,
     this.modelId,
     this.generationMs,
     this.specialtyRoleIds = const [],
-  });
+  }) : proposalIds = _normalizeProposalIds(proposalIds, proposalId);
+
+  static List<String> _normalizeProposalIds(
+    List<String>? ids,
+    String? single,
+  ) {
+    final out = <String>[];
+    final seen = <String>{};
+    void add(String? raw) {
+      final id = raw?.trim() ?? '';
+      if (id.isEmpty || !seen.add(id)) return;
+      out.add(id);
+    }
+
+    if (ids != null) {
+      for (final id in ids) {
+        add(id);
+      }
+    }
+    add(single);
+    return List.unmodifiable(out);
+  }
 
   final String id;
   final AgentChatRole role;
@@ -51,8 +78,11 @@ class AgentChatMessage {
   final DateTime createdAt;
   final AgentChatMessageKind kind;
 
-  /// Linked [TradeProposal.id] when this assistant turn suggested a trade.
-  final String? proposalId;
+  /// Linked trade / Invest interest proposal ids for this assistant turn.
+  final List<String> proposalIds;
+
+  /// First linked proposal id (legacy single-card callers).
+  String? get proposalId => proposalIds.isEmpty ? null : proposalIds.first;
 
   /// Model id used to generate this assistant turn (e.g. `gemini-2.0-flash`).
   final String? modelId;
@@ -67,9 +97,18 @@ class AgentChatMessage {
   /// delegation calls.
   final List<String> specialtyRoleIds;
 
-  /// Muted footer for assistant turns:
-  /// `Market Research · model · 1.2s · 5m ago`.
+  /// True when this row is a muted in-chat operation timeline entry.
+  bool get isOperation =>
+      kind == AgentChatMessageKind.operation || role == AgentChatRole.system;
+
+  /// Muted footer for chat turns: always includes relative sent-at.
+  ///
+  /// Assistant example: `Market Research · model · 1.2s · 5m ago`.
+  /// User / plain assistant: `5m ago`.
   String? get generationMetaLabel {
+    if (isOperation) {
+      return formatRelativeTime(createdAt);
+    }
     final model = modelId?.trim();
     final ms = generationMs;
     final hasModel = model != null && model.isNotEmpty;
@@ -81,9 +120,6 @@ class AgentChatMessage {
         .where((label) => label.trim().isNotEmpty)
         .join(' + ');
     final hasSpecialty = specialty.isNotEmpty;
-    // Show a sent-at label whenever other generation meta is present.
-    final hasSentAt = hasSpecialty || hasModel || hasDuration;
-    if (!hasSentAt) return null;
     final parts = <String>[
       if (hasSpecialty) specialty,
       if (hasModel) model,
@@ -91,6 +127,23 @@ class AgentChatMessage {
       formatRelativeTime(createdAt),
     ];
     return parts.join(' · ');
+  }
+
+  /// Assistant body for display when linked proposal cards carry the ops JSON.
+  String get displayContent {
+    if (role != AgentChatRole.assistant || proposalIds.isEmpty) {
+      return content;
+    }
+    return stripLinkedProposalJson(content);
+  }
+
+  /// Removes fenced ```json``` blocks so cards / operation rows own the ops.
+  static String stripLinkedProposalJson(String raw) {
+    final stripped = raw.replaceAll(
+      RegExp(r'```(?:json)?\s*\{[\s\S]*?\}\s*```', caseSensitive: false),
+      '',
+    );
+    return stripped.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
   static String formatGenerationDuration(int ms) {
@@ -114,6 +167,8 @@ class AgentChatMessage {
         'content': content,
         'createdAt': createdAt.toIso8601String(),
         'kind': kind.name,
+        if (proposalIds.isNotEmpty) 'proposalIds': proposalIds,
+        // Keep legacy single key for older readers / Activity deep-links.
         if (proposalId != null) 'proposalId': proposalId,
         if (modelId != null) 'modelId': modelId,
         if (generationMs != null) 'generationMs': generationMs,
@@ -126,6 +181,11 @@ class AgentChatMessage {
       for (final item in rawRoles)
         if (item is String && item.trim().isNotEmpty) item.trim(),
     ];
+    final rawProposalIds = json['proposalIds'] as List? ?? const [];
+    final proposalIds = <String>[
+      for (final item in rawProposalIds)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
     return AgentChatMessage(
       id: json['id'] as String? ?? '',
       role: AgentChatRoleX.parse(json['role'] as String?),
@@ -134,6 +194,7 @@ class AgentChatMessage {
           DateTime.fromMillisecondsSinceEpoch(0),
       kind: AgentChatMessageKindX.parse(json['kind'] as String?),
       proposalId: json['proposalId'] as String?,
+      proposalIds: proposalIds,
       modelId: json['modelId'] as String?,
       generationMs: (json['generationMs'] as num?)?.toInt(),
       specialtyRoleIds: specialtyRoleIds,
@@ -156,6 +217,10 @@ class AgentChatThread {
     this.focusSymbols = const [],
     this.mandate = ChatMandate.defaults,
     this.agentSettings = ChatAgentSettings.defaults,
+    this.scheduleEnabled = false,
+    this.scheduleInterval = AgentScheduleInterval.hour1,
+    this.scheduleLastRunAt,
+    this.scheduleResetOnOpen = true,
     this.legacyRoleId,
   });
 
@@ -188,10 +253,26 @@ class AgentChatThread {
   /// Per-chat mood and Autopilot portfolio (specialties are always on).
   final ChatAgentSettings agentSettings;
 
+  /// When true, foreground Schedule may Run this chat on [scheduleInterval].
+  final bool scheduleEnabled;
+
+  /// Cadence between scheduled research + trade-check batches.
+  final AgentScheduleInterval scheduleInterval;
+
+  /// UTC stamp of the last completed schedule batch (null = never / due now).
+  final DateTime? scheduleLastRunAt;
+
+  /// When true, reopening the app restarts the countdown for this chat.
+  /// Default on; omit in JSON when true, write `false` when off.
+  final bool scheduleResetOnOpen;
+
   /// Present when migrated from a legacy per-role thread.
   final String? legacyRoleId;
 
   bool get isEmpty => messages.isEmpty;
+
+  /// Autopilot + Schedule: user prompts are locked (hands-off).
+  bool get isHandsOff => autopilotEnabled && scheduleEnabled;
 
   /// User/assistant turns as plain text for clipboard export.
   String get plainTextExchange {
@@ -222,6 +303,11 @@ class AgentChatThread {
     List<String>? focusSymbols,
     ChatMandate? mandate,
     ChatAgentSettings? agentSettings,
+    bool? scheduleEnabled,
+    AgentScheduleInterval? scheduleInterval,
+    DateTime? scheduleLastRunAt,
+    bool clearScheduleLastRunAt = false,
+    bool? scheduleResetOnOpen,
     String? legacyRoleId,
     bool clearLegacyRoleId = false,
   }) {
@@ -236,6 +322,12 @@ class AgentChatThread {
       focusSymbols: focusSymbols ?? this.focusSymbols,
       mandate: mandate ?? this.mandate,
       agentSettings: agentSettings ?? this.agentSettings,
+      scheduleEnabled: scheduleEnabled ?? this.scheduleEnabled,
+      scheduleInterval: scheduleInterval ?? this.scheduleInterval,
+      scheduleLastRunAt: clearScheduleLastRunAt
+          ? null
+          : (scheduleLastRunAt ?? this.scheduleLastRunAt),
+      scheduleResetOnOpen: scheduleResetOnOpen ?? this.scheduleResetOnOpen,
       legacyRoleId:
           clearLegacyRoleId ? null : (legacyRoleId ?? this.legacyRoleId),
     );
@@ -254,6 +346,13 @@ class AgentChatThread {
           'focusSymbols': normalizeFocusSymbols(focusSymbols),
         'mandate': mandate.toJson(),
         'agentSettings': agentSettings.toJson(),
+        if (scheduleEnabled) 'scheduleEnabled': true,
+        if (scheduleInterval != AgentScheduleInterval.hour1)
+          'scheduleInterval': scheduleInterval.name,
+        if (scheduleLastRunAt != null)
+          'scheduleLastRunAt': scheduleLastRunAt!.toUtc().toIso8601String(),
+        // Default on: only persist when explicitly off.
+        if (!scheduleResetOnOpen) 'scheduleResetOnOpen': false,
         if (writeLegacyRoleIdKeys && legacyRoleId != null)
           'legacyRoleId': legacyRoleId,
         // Keep roleId for older readers during transition (v1 only).
@@ -297,6 +396,14 @@ class AgentChatThread {
       focusSymbols: normalizeFocusSymbols(json['focusSymbols']),
       mandate: ChatMandate.fromJson(json['mandate']),
       agentSettings: ChatAgentSettings.fromJson(json['agentSettings']),
+      scheduleEnabled: json['scheduleEnabled'] == true,
+      scheduleInterval: AgentScheduleIntervalX.parse(
+        json['scheduleInterval'] as String?,
+      ),
+      scheduleLastRunAt: DateTime.tryParse(
+        json['scheduleLastRunAt'] as String? ?? '',
+      )?.toUtc(),
+      scheduleResetOnOpen: json['scheduleResetOnOpen'] != false,
       legacyRoleId: legacyRoleId,
     );
   }
@@ -309,6 +416,10 @@ class AgentChatThread {
     List<String> focusSymbols = const [],
     ChatMandate mandate = ChatMandate.defaults,
     ChatAgentSettings agentSettings = ChatAgentSettings.defaults,
+    bool scheduleEnabled = false,
+    AgentScheduleInterval scheduleInterval = AgentScheduleInterval.hour1,
+    DateTime? scheduleLastRunAt,
+    bool scheduleResetOnOpen = true,
   }) {
     return AgentChatThread(
       chatId: chatId,
@@ -320,6 +431,10 @@ class AgentChatThread {
       focusSymbols: normalizeFocusSymbols(focusSymbols),
       mandate: mandate,
       agentSettings: agentSettings,
+      scheduleEnabled: scheduleEnabled,
+      scheduleInterval: scheduleInterval,
+      scheduleLastRunAt: scheduleLastRunAt,
+      scheduleResetOnOpen: scheduleResetOnOpen,
     );
   }
 
@@ -374,6 +489,42 @@ class AgentChatThread {
         if (!drop.contains(s)) s,
     ]);
   }
+}
+
+/// Another chat already claims this focus symbol (exclusive across chats).
+class FocusSymbolOwnership {
+  const FocusSymbolOwnership({
+    required this.symbol,
+    required this.ownerChatId,
+    required this.ownerTitle,
+  });
+
+  final String symbol;
+  final String ownerChatId;
+  final String ownerTitle;
+
+  String get ownerLabel {
+    final t = ownerTitle.trim();
+    return t.isEmpty ? ownerChatId : t;
+  }
+}
+
+/// Result of [AgentChatRepository.pinFocusSymbols] / [setFocusSymbols].
+///
+/// Free symbols are applied; [conflicts] lists symbols owned by another chat
+/// (not stolen). Same-chat re-pins are success with empty [conflicts].
+class FocusSymbolPinResult {
+  const FocusSymbolPinResult({
+    required this.thread,
+    this.conflicts = const [],
+  });
+
+  final AgentChatThread thread;
+  final List<FocusSymbolOwnership> conflicts;
+
+  bool get hasConflicts => conflicts.isNotEmpty;
+
+  List<String> get focusSymbols => thread.focusSymbols;
 }
 
 class AgentChatsState {

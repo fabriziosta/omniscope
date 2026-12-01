@@ -29,6 +29,7 @@ import '../../data/market/fresh_market_data_client.dart';
 import '../../data/market/market_data_client.dart';
 import '../../data/portfolio/portfolio_catalog.dart';
 import '../../data/portfolio/portfolio_repository.dart';
+import '../../data/portfolio/portfolio_settings_repository.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../data/settings/favorites_repository.dart';
@@ -44,9 +45,18 @@ sealed class AgentChatSendResult {
 }
 
 class AgentChatSendOk extends AgentChatSendResult {
-  const AgentChatSendOk({this.proposal, this.investInterestProposal});
+  const AgentChatSendOk({
+    this.proposal,
+    this.proposals = const [],
+    this.investInterestProposal,
+  });
 
+  /// First trade proposal (legacy callers).
   final TradeProposal? proposal;
+
+  /// All trade proposals created this turn.
+  final List<TradeProposal> proposals;
+
   final InvestInterestProposal? investInterestProposal;
 }
 
@@ -73,6 +83,11 @@ class AgentChatSendBlockedNoLlm extends AgentChatSendResult {
   const AgentChatSendBlockedNoLlm();
 }
 
+/// User send blocked: chat has Autopilot + Schedule (hands-off).
+class AgentChatSendBlockedHandsOff extends AgentChatSendResult {
+  const AgentChatSendBlockedHandsOff();
+}
+
 /// Screen-scoped chat send / confirm for one agent-agnostic thread.
 class AgentChatController extends ChangeNotifier {
   AgentChatController({
@@ -87,6 +102,7 @@ class AgentChatController extends ChangeNotifier {
     required this._cryptoRegistry,
     required this._dataSources,
     required this._portfolio,
+    required this._portfolioSettings,
     required this._secrets,
     required this._llmRuntime,
     required this._appSettings,
@@ -109,6 +125,7 @@ class AgentChatController extends ChangeNotifier {
   final BrokerExchangeRegistry _brokerRegistry;
   final DataSourceSettings _dataSources;
   final PortfolioRepository _portfolio;
+  final PortfolioSettingsRepository _portfolioSettings;
   final EnvSecretsRepository _secrets;
   final LlmRuntimeSettings _llmRuntime;
   final AgentAppSettings _appSettings;
@@ -126,6 +143,9 @@ class AgentChatController extends ChangeNotifier {
     tradeExecutor: _tradeExecutor,
     marketData: _marketData,
     portfolio: _portfolio,
+    portfolioSettings: _portfolioSettings,
+    cryptoRegistry: _cryptoRegistry,
+    brokerRegistry: _brokerRegistry,
     chats: _chats,
   );
 
@@ -141,9 +161,22 @@ class AgentChatController extends ChangeNotifier {
 
   var _sendingCount = 0;
   var _actingOnProposal = false;
+  var _disposed = false;
 
   bool get sending => _sendingCount > 0;
   bool get actingOnProposal => _actingOnProposal;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// Avoids "used after being disposed" when a send finishes after remount.
+  void _notifyIfMounted() {
+    if (_disposed) return;
+    notifyListeners();
+  }
 
   bool get hasTradableExchange => _tradeExecutor.canTrade;
 
@@ -206,6 +239,8 @@ class AgentChatController extends ChangeNotifier {
     return brokerReady.first.broker.id;
   }
 
+  bool get isHandsOff => _chats.threadFor(chatId).isHandsOff;
+
   Future<AgentChatSendResult> sendFreeform(
     String text, {
     String? exchangeId,
@@ -213,6 +248,9 @@ class AgentChatController extends ChangeNotifier {
     final trimmed = text.trim();
     if (trimmed.isEmpty || sending) {
       return const AgentChatSendOk();
+    }
+    if (isHandsOff) {
+      return const AgentChatSendBlockedHandsOff();
     }
     return sendUserMessage(
       content: trimmed,
@@ -229,7 +267,11 @@ class AgentChatController extends ChangeNotifier {
     String? side,
     double? quantity,
     String? content,
+    bool allowHandsOff = false,
   }) async {
+    if (!allowHandsOff && isHandsOff) {
+      return const AgentChatSendBlockedHandsOff();
+    }
     if (roleId == 'intradayTrading' && !_tradeExecutor.canTrade) {
       return _blockNoExchange();
     }
@@ -304,6 +346,7 @@ class AgentChatController extends ChangeNotifier {
         side: side,
         quantity: quantity,
         content: content,
+        allowHandsOff: true,
       );
 
   Future<AgentChatSendResult> _blockNoExchange() async {
@@ -356,7 +399,7 @@ class AgentChatController extends ChangeNotifier {
     await _chats.append(chatId: chatId, message: userMessage);
 
     _sendingCount++;
-    notifyListeners();
+    _notifyIfMounted();
 
     try {
       final hint = symbolHint?.trim();
@@ -385,6 +428,8 @@ class AgentChatController extends ChangeNotifier {
             _favorites?.investInterestSymbols ?? const [],
         focusSymbols: thread.focusSymbols,
         mandate: thread.mandate,
+        diversificationForPortfolio: _portfolioSettings.settingsFor,
+        preferredPortfolioId: preferredPortfolioId(),
         answerMood: thread.agentSettings.answerMood,
         answerMoodNote: thread.agentSettings.answerMoodNote,
         autopilotEnabled: chatAutopilot,
@@ -410,10 +455,7 @@ class AgentChatController extends ChangeNotifier {
               scheduleRunning: _scheduleInFlight?.call() ?? false,
               currentChatId: chatId,
             ).toAgentSummary(),
-        pinChatSymbols: (symbols) async {
-          final next = await _chats.pinFocusSymbols(chatId, symbols);
-          return next.focusSymbols;
-        },
+        pinChatSymbols: (symbols) => _chats.pinFocusSymbols(chatId, symbols),
         unpinChatSymbols: (symbols) async {
           final next = await _chats.unpinFocusSymbols(chatId, symbols);
           return next.focusSymbols;
@@ -494,37 +536,46 @@ class AgentChatController extends ChangeNotifier {
       final reply = result.reply;
 
       final assistantId = AgentChatMessage.newId();
-      TradeProposal? proposal;
-      final tradeJson = result.delegatedTradeJson;
-      if (tradeJson != null && stampedId != null && _tradeExecutor.canTrade) {
+      final createdProposals = <TradeProposal>[];
+      final tradeMaps = result.delegatedTradeJsonList;
+      if (tradeMaps.isNotEmpty &&
+          stampedId != null &&
+          _tradeExecutor.canTrade) {
         final tradeRoleId = result.delegatedTradeRoleId ?? 'intradayTrading';
-        proposal = TradeProposal.fromLlmJson(
-          tradeJson,
-          roleId: tradeRoleId,
-          exchangeId: stampedId,
-          chatId: chatId,
-          sourceMessageId: assistantId,
-          fallbackSymbol: hint,
-        );
-        await _proposals.upsert(proposal);
-        if (proposal.symbol.trim().isNotEmpty) {
-          await _chats.pinFocusSymbols(chatId, [proposal.symbol]);
-        }
-        await _activity.add(
-          AgentActivityEvent(
-            id: AgentActivityEvent.newId(),
-            kind: AgentActivityKind.proposalParsed,
+        final pinSymbols = <String>[];
+        for (final tradeJson in tradeMaps) {
+          final proposal = TradeProposal.fromLlmJson(
+            tradeJson,
             roleId: tradeRoleId,
-            createdAt: DateTime.now().toUtc(),
             exchangeId: stampedId,
-            proposalId: proposal.id,
-            messageId: assistantId,
-            symbol: proposal.symbol,
-            summary:
-                '${proposal.side.label} ${proposal.quantity} ${proposal.symbol}'
-                ' · risk ${proposal.riskApproved ? 'ok' : 'veto'}',
-          ),
-        );
+            chatId: chatId,
+            sourceMessageId: assistantId,
+            fallbackSymbol: hint,
+          );
+          await _proposals.upsert(proposal);
+          createdProposals.add(proposal);
+          if (proposal.symbol.trim().isNotEmpty) {
+            pinSymbols.add(proposal.symbol);
+          }
+          await _activity.add(
+            AgentActivityEvent(
+              id: AgentActivityEvent.newId(),
+              kind: AgentActivityKind.proposalParsed,
+              roleId: tradeRoleId,
+              createdAt: DateTime.now().toUtc(),
+              exchangeId: stampedId,
+              proposalId: proposal.id,
+              messageId: assistantId,
+              symbol: proposal.symbol,
+              summary:
+                  '${proposal.side.label} ${proposal.quantity} ${proposal.symbol}'
+                  ' · risk ${proposal.riskApproved ? 'ok' : 'veto'}',
+            ),
+          );
+        }
+        if (pinSymbols.isNotEmpty) {
+          await _chats.pinFocusSymbols(chatId, pinSymbols);
+        }
       }
 
       if (pendingInvestInterest == null && investInterestRepo != null) {
@@ -570,6 +621,11 @@ class AgentChatController extends ChangeNotifier {
           ? result.delegatedRoleIds
           : const ['orchestrator'];
 
+      final linkedProposalIds = <String>[
+        for (final p in createdProposals) p.id,
+        if (pendingInvestInterest != null) pendingInvestInterest!.id,
+      ];
+
       await _chats.append(
         chatId: chatId,
         message: AgentChatMessage(
@@ -577,21 +633,50 @@ class AgentChatController extends ChangeNotifier {
           role: AgentChatRole.assistant,
           content: reply,
           createdAt: DateTime.now().toUtc(),
-          proposalId: proposal?.id ?? pendingInvestInterest?.id,
+          proposalIds: linkedProposalIds,
           modelId: endpoint.modelId,
           generationMs: stopwatch.elapsedMilliseconds,
           specialtyRoleIds: selectedRoleIds,
         ),
       );
 
+      for (final proposal in createdProposals) {
+        await _chats.appendOperation(
+          chatId: chatId,
+          content: 'Proposed ${proposal.operationSummaryLabel}'
+              '${proposal.isPendingHold ? ' · on hold' : ''}'
+              '${!proposal.riskApproved && !proposal.isPendingHold ? ' · not risk-approved' : ''}',
+          proposalIds: [proposal.id],
+        );
+      }
+      if (pendingInvestInterest != null) {
+        await _chats.appendOperation(
+          chatId: chatId,
+          content:
+              'Proposed invest interest · ${pendingInvestInterest!.summaryLabel}',
+          proposalIds: [pendingInvestInterest!.id],
+        );
+      }
+
       // Re-read: user may have toggled Autopilot in the UI during the turn.
       final autopilotNow = _chats.threadFor(chatId).autopilotEnabled;
 
-      if (proposal != null &&
-          autopilotNow &&
-          proposal.isActionable) {
-        await _maybeAutopilot(proposal);
-        proposal = _proposals.byId(proposal.id) ?? proposal;
+      final refreshedProposals = <TradeProposal>[];
+      var autopilotSubmittedThisTurn = 0;
+      for (final proposal in createdProposals) {
+        var current = proposal;
+        if (autopilotNow && current.isActionable) {
+          await _maybeAutopilot(
+            current,
+            submittedThisTurn: autopilotSubmittedThisTurn,
+          );
+          current = _proposals.byId(current.id) ?? current;
+          if (current.status == TradeProposalStatus.executed ||
+              current.status == TradeProposalStatus.confirmed) {
+            autopilotSubmittedThisTurn++;
+          }
+        }
+        refreshedProposals.add(current);
       }
 
       if (pendingInvestInterest != null &&
@@ -606,7 +691,9 @@ class AgentChatController extends ChangeNotifier {
       }
 
       return AgentChatSendOk(
-        proposal: proposal,
+        proposal:
+            refreshedProposals.isEmpty ? null : refreshedProposals.first,
+        proposals: refreshedProposals,
         investInterestProposal: pendingInvestInterest,
       );
     } on GenkitAgentException catch (e) {
@@ -627,21 +714,56 @@ class AgentChatController extends ChangeNotifier {
       );
     } finally {
       _sendingCount = (_sendingCount - 1).clamp(0, 1 << 30);
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 
-  Future<void> _maybeAutopilot(TradeProposal proposal) async {
+  Future<void> _maybeAutopilot(
+    TradeProposal proposal, {
+    int submittedThisTurn = 0,
+  }) async {
     final targetId = preferredPortfolioId();
-    if (targetId == null) return;
+    if (targetId == null) {
+      await _proposals.upsert(
+        proposal.copyWith(status: TradeProposalStatus.skipped),
+      );
+      await _chats.appendOperation(
+        chatId: chatId,
+        content:
+            'Skipped ${proposal.operationSummaryLabel} · set Autopilot '
+            'portfolio (Agent settings) — Practice or a live venue',
+        proposalIds: [proposal.id],
+      );
+      return;
+    }
     final mandateCap = _chats.threadFor(chatId).mandate.maxOpenProposals;
     final maxOpen = _appSettings.autopilotMaxOpenProposals < mandateCap
         ? _appSettings.autopilotMaxOpenProposals
         : mandateCap;
-    final pending = _proposals.pendingForRole(proposal.roleId);
-    if (pending.length > maxOpen) {
+    // Holds are not Confirm work and must not consume the open-proposal cap.
+    // Same-turn siblings share sourceMessageId — count prior opens + fills
+    // already submitted this turn so a batch of risk-approved buys can fill
+    // up to maxOpen instead of all being skipped.
+    final sourceMessageId = proposal.sourceMessageId?.trim();
+    final priorOpen = [
+      for (final p in _proposals.pendingActionable)
+        if (p.roleId == proposal.roleId &&
+            p.id != proposal.id &&
+            (sourceMessageId == null ||
+                sourceMessageId.isEmpty ||
+                p.sourceMessageId != sourceMessageId))
+          p,
+    ].length;
+    if (priorOpen + submittedThisTurn >= maxOpen) {
       await _proposals.upsert(
         proposal.copyWith(status: TradeProposalStatus.skipped),
+      );
+      await _chats.appendOperation(
+        chatId: chatId,
+        content:
+            'Skipped ${proposal.operationSummaryLabel} · open proposal cap '
+            '($maxOpen)',
+        proposalIds: [proposal.id],
       );
       return;
     }
@@ -664,6 +786,11 @@ class AgentChatController extends ChangeNotifier {
           symbol: proposal.symbol,
           summary: railError,
         ),
+      );
+      await _chats.appendOperation(
+        chatId: chatId,
+        content: 'Skipped ${proposal.operationSummaryLabel} · $railError',
+        proposalIds: [proposal.id],
       );
       if (railError.contains('daily realized loss')) {
         await _chats.setAutopilotEnabled(chatId, enabled: false);
@@ -710,33 +837,44 @@ class AgentChatController extends ChangeNotifier {
     await _chats.pinFocusSymbols(chatId, symbols);
   }
 
+  Future<String?> evaluateDiversificationRails(
+    TradeProposal proposal, {
+    required String portfolioId,
+  }) =>
+      _proposalActions.evaluateDiversificationRails(
+        proposal,
+        portfolioId: portfolioId,
+      );
+
   Future<String?> confirmProposal(
     String proposalId, {
     bool autopilot = false,
     String? targetPortfolioId,
+    bool acknowledgeDiversificationWarning = false,
   }) async {
     _actingOnProposal = true;
-    notifyListeners();
+    _notifyIfMounted();
     try {
       return await _proposalCoordinator.confirmProposal(
         proposalId,
         autopilot: autopilot,
         targetPortfolioId: targetPortfolioId,
+        acknowledgeDiversificationWarning: acknowledgeDiversificationWarning,
       );
     } finally {
       _actingOnProposal = false;
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 
   Future<String?> dismissProposal(String proposalId) async {
     _actingOnProposal = true;
-    notifyListeners();
+    _notifyIfMounted();
     try {
       return await _proposalCoordinator.dismissProposal(proposalId);
     } finally {
       _actingOnProposal = false;
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 
@@ -745,7 +883,7 @@ class AgentChatController extends ChangeNotifier {
     bool autopilot = false,
   }) async {
     _actingOnProposal = true;
-    notifyListeners();
+    _notifyIfMounted();
     try {
       return await _proposalCoordinator.confirmInvestInterestProposal(
         proposalId,
@@ -753,20 +891,20 @@ class AgentChatController extends ChangeNotifier {
       );
     } finally {
       _actingOnProposal = false;
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 
   Future<String?> dismissInvestInterestProposal(String proposalId) async {
     _actingOnProposal = true;
-    notifyListeners();
+    _notifyIfMounted();
     try {
       return await _proposalCoordinator.dismissInvestInterestProposal(
         proposalId,
       );
     } finally {
       _actingOnProposal = false;
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 
@@ -774,12 +912,12 @@ class AgentChatController extends ChangeNotifier {
   /// interest proposals (same rules as apply-at-send).
   Future<int> applyPendingAutopilotInvestInterest() async {
     _actingOnProposal = true;
-    notifyListeners();
+    _notifyIfMounted();
     try {
       return await _proposalCoordinator.applyPendingAutopilotInvestInterest();
     } finally {
       _actingOnProposal = false;
-      notifyListeners();
+      _notifyIfMounted();
     }
   }
 

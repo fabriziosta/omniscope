@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/agents/agent_activity_repository.dart';
-import '../../data/agents/agent_app_settings.dart';
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/invest_interest_proposal_actions.dart';
@@ -16,6 +15,7 @@ import '../../widgets/app_toast.dart';
 import '../../widgets/overflow_actions_menu.dart';
 import 'chat_agent_settings_editor.dart';
 import 'chat_mandate_editor.dart';
+import 'chat_schedule_editor.dart';
 
 /// Shared Pin / Autopilot / Memory / Rename / Delete actions for a chat.
 ///
@@ -115,6 +115,13 @@ class AgentChatOptions {
     await showChatAgentSettingsEditor(context, thread);
   }
 
+  static Future<void> editSchedule(
+    BuildContext context,
+    AgentChatThread thread,
+  ) async {
+    await showChatScheduleEditor(context, thread);
+  }
+
   static Future<void> rename(
     BuildContext context,
     AgentChatThread thread,
@@ -159,16 +166,14 @@ class AgentChatOptions {
   ) async {
     final chats = context.read<AgentChatRepository>();
     final id = thread.chatId;
-    final wasScheduleChat =
-        context.read<AgentAppSettings>().scheduleChatId == id;
     if (thread.pinned) {
       final ok = await confirmDestructiveAction(
         context,
         title: 'Delete pinned chat?',
-        description: wasScheduleChat
-            ? '“${thread.title}” is pinned and linked to Schedule. '
-                'Deleting it removes the conversation and stops Schedule. '
-                'This cannot be undone.'
+        description: thread.scheduleEnabled
+            ? '“${thread.title}” is pinned and has Schedule on. '
+                'Deleting it removes the conversation and that chat’s '
+                'cadence. This cannot be undone.'
             : '“${thread.title}” is pinned. Deleting it removes the '
                 'conversation from this device. This cannot be undone.',
         confirmLabel: 'Delete',
@@ -176,13 +181,6 @@ class AgentChatOptions {
       if (!ok || !context.mounted) return false;
     }
     await chats.deleteChat(id);
-    if (!context.mounted) return true;
-    if (wasScheduleChat) {
-      showAppToast(
-        context,
-        description: 'Schedule stopped (chat deleted)',
-      );
-    }
     return true;
   }
 }
@@ -251,6 +249,14 @@ class AgentChatOptionsMenu extends StatelessWidget {
           icon: LucideIcons.crosshair,
           onTap: () {
             AgentChatOptions.editMandate(context, thread);
+          },
+        ),
+        OverflowAction(
+          label: 'Schedule…',
+          icon: LucideIcons.timer,
+          active: thread.scheduleEnabled,
+          onTap: () {
+            AgentChatOptions.editSchedule(context, thread);
           },
         ),
         OverflowAction(

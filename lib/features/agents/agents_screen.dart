@@ -6,8 +6,10 @@ import '../../core/formatting.dart';
 import '../../core/shell_navigation.dart';
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/chat_models.dart';
+import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/llm_model_router.dart';
 import '../../data/agents/llm_runtime_settings.dart';
+import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_text.dart';
@@ -19,6 +21,7 @@ import '../../widgets/master_detail_shell.dart';
 import '../../widgets/schedule_status_pill.dart';
 import 'agent_chat_options_menu.dart';
 import 'agent_chat_screen.dart';
+import 'agent_focus_symbol_chips.dart';
 
 /// Agents tab: chat history sidebar + embedded orchestrator chat.
 class AgentsScreen extends StatefulWidget {
@@ -134,7 +137,6 @@ class _AgentsScreenState extends State<AgentsScreen> {
     _launchSide = pending.initialSide;
     _launchQuantity = pending.initialQuantity;
     _launchStarterRoleId = pending.starterRoleId;
-    _launchGeneration++;
   }
 
   void _selectChat(String chatId, {bool fromLaunch = false}) {
@@ -163,8 +165,17 @@ class _AgentsScreenState extends State<AgentsScreen> {
           ))
               .chatId;
       if (!mounted) return;
+      final alreadyOpen = _selectedChatId == chatId;
       _applyLaunchParams(pending);
-      _selectChat(chatId, fromLaunch: true);
+      // Remount only when this chat is already open so draft/autoRun re-applies.
+      // Switching chats remounts via chatId in the content key alone — avoid an
+      // extra remount that can dispose an in-flight AgentChatController mid-send.
+      setState(() {
+        _selectedChatId = chatId;
+        if (alreadyOpen) {
+          _launchGeneration++;
+        }
+      });
       // Match tapping a chat tile — deep-link should show the composer, not
       // the chat-list drawer.
       _closeNav?.call();
@@ -375,6 +386,14 @@ class _ChatNavTile extends StatelessWidget {
     final updatedLabel = thread.updatedAt.millisecondsSinceEpoch == 0
         ? null
         : formatRelativeTime(thread.updatedAt);
+    final tradePending = context.select<TradeProposalRepository, int>(
+      (r) => r.pendingActionableCountForChat(thread.chatId),
+    );
+    final investPending =
+        context.select<InvestInterestProposalRepository, int>(
+      (r) => r.pendingActionableCountForChat(thread.chatId),
+    );
+    final pendingCount = tradePending + investPending;
     final tooltipMessage = updatedLabel == null
         ? thread.title
         : '${thread.title} · $updatedLabel';
@@ -423,6 +442,33 @@ class _ChatNavTile extends StatelessWidget {
                                 maxLines: 2,
                               ),
                             ),
+                            if (pendingCount > 0) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                constraints: const BoxConstraints(
+                                  minWidth: 18,
+                                  minHeight: 18,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  pendingCount > 99
+                                      ? '99+'
+                                      : '$pendingCount',
+                                  style: theme.textTheme.small.copyWith(
+                                    color: theme.colorScheme.primaryForeground,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -447,6 +493,15 @@ class _ChatNavTile extends StatelessWidget {
                             ScheduleStatusPill(chatId: thread.chatId),
                           ],
                         ),
+                        if (thread.focusSymbols.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          FocusSymbolChips(
+                            symbols: thread.focusSymbols,
+                            dense: true,
+                            showLabel: false,
+                            padding: EdgeInsets.zero,
+                          ),
+                        ],
                         if (updatedLabel != null) ...[
                           const SizedBox(height: 2),
                           AppEllipsisText(

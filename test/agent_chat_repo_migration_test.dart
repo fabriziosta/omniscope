@@ -284,7 +284,7 @@ void main() {
       ['eth_usd', 'AAPL', 'ETH_USD'],
     );
     expect(pinned.focusSymbols, ['ETH_USD', 'AAPL']);
-    expect(pinned.updatedAt, before);
+    expect(pinned.thread.updatedAt, before);
 
     final many = List.generate(
       AgentChatThread.maxFocusSymbols + 3,
@@ -319,6 +319,70 @@ void main() {
       ),
     );
     expect(repo.threadFor(created.chatId).focusSymbols, ['MSFT']);
+  });
+
+  test('focusSymbols exclusive across chats; heal on load', () async {
+    final store = await memoryConfig();
+    final repo = AgentChatRepository(store: store);
+    await repo.load();
+    final a = await repo.createChat(title: 'Owner');
+    final b = await repo.createChat(title: 'Other');
+
+    final first = await repo.pinFocusSymbols(a.chatId, ['AAPL', 'MSFT']);
+    expect(first.focusSymbols, ['AAPL', 'MSFT']);
+    expect(first.hasConflicts, isFalse);
+
+    final conflict = await repo.pinFocusSymbols(b.chatId, ['AAPL', 'ETH_USD']);
+    expect(conflict.focusSymbols, ['ETH_USD']);
+    expect(conflict.hasConflicts, isTrue);
+    expect(conflict.conflicts.single.symbol, 'AAPL');
+    expect(conflict.conflicts.single.ownerChatId, a.chatId);
+    expect(repo.chatOwningFocusSymbol('AAPL')!.chatId, a.chatId);
+    expect(repo.chatOwningFocusSymbol('ETH_USD')!.chatId, b.chatId);
+
+    final setConflict = await repo.setFocusSymbols(b.chatId, ['MSFT', 'KO']);
+    expect(setConflict.focusSymbols, ['KO']);
+    expect(setConflict.conflicts.single.symbol, 'MSFT');
+
+    final tradeErr = await repo.ensureFocusSymbolForTrade(
+      chatId: b.chatId,
+      symbol: 'AAPL',
+    );
+    expect(tradeErr, contains('belongs to chat'));
+    expect(tradeErr, contains('Owner'));
+
+    final claimFree = await repo.ensureFocusSymbolForTrade(
+      chatId: b.chatId,
+      symbol: 'NVDA',
+    );
+    expect(claimFree, isNull);
+    expect(repo.threadFor(b.chatId).focusSymbols, contains('NVDA'));
+
+    // Legacy duplicate claims heal on reload (keep earliest chatId).
+    await store.setSlice(UserConfigKeys.agentChats, {
+      'version': 2,
+      'threads': [
+        AgentChatThread(
+          chatId: 'c_1_early',
+          title: 'Early',
+          messages: const [],
+          updatedAt: DateTime.utc(2026, 1, 1),
+          focusSymbols: const ['DUP'],
+        ).toJson(),
+        AgentChatThread(
+          chatId: 'c_2_late',
+          title: 'Late',
+          messages: const [],
+          updatedAt: DateTime.utc(2026, 1, 2),
+          focusSymbols: const ['DUP', 'SOLO'],
+        ).toJson(),
+      ],
+    });
+    final healed = AgentChatRepository(store: store);
+    await healed.load();
+    expect(healed.threadFor('c_1_early').focusSymbols, ['DUP']);
+    expect(healed.threadFor('c_2_late').focusSymbols, ['SOLO']);
+    expect(healed.chatOwningFocusSymbol('DUP')!.chatId, 'c_1_early');
   });
 
   test('thread JSON always persists mandate; missing key uses defaults', () {

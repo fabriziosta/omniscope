@@ -10,12 +10,16 @@ import '../../core/app_error_controller.dart';
 import '../../core/brand_colors.dart';
 import '../../core/fade_page_route.dart';
 import '../../core/shell_navigation.dart';
+import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
 import '../../widgets/in_tab_back.dart';
+import '../../data/agents/agent_chat_repository.dart';
+import '../../data/agents/chat_models.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal_repository.dart';
-import '../../data/settings/user_config_store.dart';
+import '../../data/notifications/app_notification.dart';
 import '../../data/notifications/app_notification_repository.dart';
+import '../../data/settings/user_config_store.dart';
 import '../activity/activity_screen.dart';
 import '../agents/agent_schedule_coordinator.dart';
 import '../agents/agents_screen.dart';
@@ -87,6 +91,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   static const _agentsFabProtrusion = 20.0;
   static const _agentsFabSlotWidth = 72.0;
 
+  AgentChatRepository? _chats;
+  /// Last seen transcript fingerprint per chat (length + last message id/role).
+  final Map<String, String> _chatMessageFingerprints = {};
+  var _chatAttentionReady = false;
+
   @override
   void initState() {
     super.initState();
@@ -99,6 +108,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _chats?.removeListener(_onAgentChatsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -109,10 +119,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         schedule.resume();
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
+        schedule.pause(trulyBackgrounded: true);
+        unawaited(context.read<UserConfigStore>().flushPersist());
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        // Brief OS flicker — pause poll without restart-on-open reset.
         schedule.pause();
         unawaited(context.read<UserConfigStore>().flushPersist());
     }
@@ -125,6 +138,83 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     context.read<ShellNavigationController>().bindTabNavigators(
           _tabNavigatorKeys,
         );
+    final chats = context.read<AgentChatRepository>();
+    if (!identical(_chats, chats)) {
+      _chats?.removeListener(_onAgentChatsChanged);
+      _chats = chats;
+      chats.addListener(_onAgentChatsChanged);
+      _snapshotChatFingerprints(chats);
+      _chatAttentionReady = true;
+    }
+  }
+
+  void _snapshotChatFingerprints(AgentChatRepository chats) {
+    _chatMessageFingerprints
+      ..clear()
+      ..addAll({
+        for (final thread in chats.threads)
+          thread.chatId: _messageFingerprint(thread),
+      });
+  }
+
+  static String _messageFingerprint(AgentChatThread thread) {
+    if (thread.messages.isEmpty) return '0';
+    final last = thread.messages.last;
+    return '${thread.messages.length}|${last.id}|${last.role.name}';
+  }
+
+  void _onAgentChatsChanged() {
+    if (!mounted || !_chatAttentionReady) return;
+    final chats = _chats;
+    if (chats == null) return;
+    final onAgentsTab = context.read<ShellNavigationController>().tabIndex ==
+        ShellNavigationController.agentsTabIndex;
+
+    for (final thread in chats.threads) {
+      final next = _messageFingerprint(thread);
+      final prev = _chatMessageFingerprints[thread.chatId];
+      _chatMessageFingerprints[thread.chatId] = next;
+      if (prev == null || prev == next) continue;
+      if (thread.messages.isEmpty) continue;
+      final last = thread.messages.last;
+      // Notify only for assistant replies while the user is on another tab.
+      if (onAgentsTab || last.role != AgentChatRole.assistant) continue;
+      unawaited(_notifyOffTabAgentReply(thread, last));
+    }
+
+    // Drop fingerprints for deleted chats.
+    final liveIds = {for (final t in chats.threads) t.chatId};
+    _chatMessageFingerprints.removeWhere((id, _) => !liveIds.contains(id));
+  }
+
+  Future<void> _notifyOffTabAgentReply(
+    AgentChatThread thread,
+    AgentChatMessage last,
+  ) async {
+    if (!mounted) return;
+    final title = thread.title.trim().isEmpty ? 'Agent chat' : thread.title.trim();
+    final preview = last.displayContent.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final body = preview.isEmpty
+        ? 'New reply in “$title”.'
+        : (preview.length <= 120 ? preview : '${preview.substring(0, 117)}…');
+
+    await context.read<AppNotificationRepository>().enqueue(
+          AppNotification(
+            id: AppNotification.newId(),
+            kind: AppNotificationKind.agentChatReply,
+            roleId: 'orchestrator',
+            createdAt: DateTime.now().toUtc(),
+            title: 'New reply · $title',
+            body: body,
+            chatId: thread.chatId,
+          ),
+        );
+    if (!mounted) return;
+    showAppToast(
+      context,
+      title: 'New agent reply',
+      description: '“$title” — open Agents to review.',
+    );
   }
 
   void _onTabStackChanged() {
@@ -338,9 +428,17 @@ class _ActivityNavTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badgeCount = context.select<AppNotificationRepository, int>(
+    final unreadAlerts = context.select<AppNotificationRepository, int>(
       (r) => r.unreadCount,
     );
+    final tradePending = context.select<TradeProposalRepository, int>(
+      (r) => r.pendingActionableCount,
+    );
+    final investPending = context.select<InvestInterestProposalRepository, int>(
+      (r) => r.pendingActionableCount,
+    );
+    // Pending Confirm work + unread Alerts so Activity is never silent.
+    final badgeCount = unreadAlerts + tradePending + investPending;
     return _NavTab(
       label: label,
       tooltip: tooltip,

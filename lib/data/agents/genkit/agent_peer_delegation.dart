@@ -42,22 +42,25 @@ abstract final class AgentPeerDelegation {
     final base = catalogDescription.trim();
     final handoff = switch (roleId) {
       'intradayTrading' =>
-        ' Use when the user wants a trade check / risk sizing. '
-            'The sub-agent scans Markets → Invest interest via getHistory '
-            '(chart closes), nested-delegates to Market Research for '
-            'opportunity search or pre-trade evaluation, then ends with '
-            'fenced trade JSON when recommending an action.',
+        ' Use when the user wants a trade check / risk sizing / to start '
+            'investing, buy, sell, or allocate capital on named assets. '
+            'The sub-agent sizes named tickers or scans Markets → Invest '
+            'interest via getHistory (chart closes), nested-delegates to '
+            'Market Research for opportunity search or pre-trade evaluation, '
+            'then ends with one or more fenced trade JSON blocks.',
       'marketResearch' =>
         ' Use for plain-language research briefs on a symbol or topic, '
             'and for Invest interest opportunity search when trading finds '
-            'no setup. Also use when trading needs a pre-buy/sell thesis '
-            'evaluation before risk-approved trade JSON.',
+            'no setup (watch list only — not fills). Also use when trading '
+            'needs a pre-buy/sell thesis evaluation before risk-approved '
+            'trade JSON.',
       'liveBalanceExplainer' =>
         ' Use to explain live exchange balances and totals.',
       'portfolioGuide' =>
-        ' Use for allocation, concentration, diversification, and '
-            'practice sizing reviews — including a concentration check '
-            'before trading sizes a sell or a large buy.',
+        ' Use for allocation, concentration, diversification caps '
+            '(getPortfolioDiversification), and practice sizing reviews — '
+            'including a concentration check before trading sizes a sell '
+            'or a large buy.',
       'cryptoSpotGuide' =>
         ' Use to teach crypto spot pairs, venue tickers, and quote units '
             '(not trade sizing).',
@@ -110,15 +113,23 @@ abstract final class AgentPeerDelegation {
   static Map<String, dynamic>? extractDelegatedTradeJson(
     Iterable<({String toolName, Object? output})> toolOutputs,
   ) {
+    final all = extractAllDelegatedTradeJson(toolOutputs);
+    return all.isEmpty ? null : all.first;
+  }
+
+  /// All trade JSON maps from trading delegation outputs (ordered, de-duped).
+  static List<Map<String, dynamic>> extractAllDelegatedTradeJson(
+    Iterable<({String toolName, Object? output})> toolOutputs,
+  ) {
     final tradingTool = delegateToolName('intradayTrading');
+    final collected = <Map<String, dynamic>>[];
     for (final item in toolOutputs) {
       if (item.toolName != tradingTool) continue;
       final text = delegationResponseText(item.output);
       if (text == null || text.trim().isEmpty) continue;
-      final json = TradeProposalParser.extractJsonMap(text);
-      if (json != null) return json;
+      collected.addAll(TradeProposalParser.extractAllJsonMaps(text));
     }
-    return null;
+    return TradeProposalParser.dedupeTradeMaps(collected);
   }
 
   /// Normalize a delegation tool output into the sub-agent response text.

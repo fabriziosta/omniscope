@@ -12,8 +12,10 @@ import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/market_data_client.dart';
 import '../../data/market/models.dart';
 import '../../data/portfolio/models.dart';
+import '../../data/portfolio/portfolio_allocation.dart';
 import '../../data/portfolio/portfolio_catalog.dart';
 import '../../data/portfolio/portfolio_repository.dart';
+import '../../data/portfolio/portfolio_settings_repository.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/display_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
@@ -22,6 +24,7 @@ import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/venues/exchange_portfolio.dart';
 import '../../data/venues/live_venue_capabilities.dart';
 import '../../widgets/agent_launch_button.dart';
+import '../../widgets/allocation_pie_chart.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_text.dart';
 import '../../widgets/master_detail_shell.dart';
@@ -367,6 +370,18 @@ class _PracticeBody extends StatelessWidget {
     final priceFormat = context.select<DisplaySettings, PriceFormat>(
       (d) => d.priceFormat,
     );
+    final settings = context
+        .watch<PortfolioSettingsRepository>()
+        .settingsFor(PortfolioDescriptor.practiceId);
+    final lastPrices = <String, double>{
+      for (final e in quotes.entries) e.key: e.value.price,
+    };
+    final allocation = PortfolioAllocation.fromPractice(
+      state: PortfolioState(cash: cash, holdings: holdings),
+      lastPrices: lastPrices.isEmpty ? null : lastPrices,
+    );
+    final slices = allocation.displaySlices();
+    final hints = allocation.breachHints(settings);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -424,7 +439,16 @@ class _PracticeBody extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
+        AllocationPieChart(
+          slices: slices,
+          breachHints: hints,
+          onSliceTap: (slice) {
+            final symbol = slice.symbol;
+            if (symbol != null) onOpenHolding(symbol);
+          },
+        ),
+        const SizedBox(height: 16),
         Text('Holdings', style: theme.textTheme.large),
         const SizedBox(height: 8),
         if (holdings.isEmpty)
@@ -566,7 +590,20 @@ class _LiveBody extends StatelessWidget {
                   ),
                 ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
+        Builder(
+          builder: (context) {
+            final settings = context
+                .watch<PortfolioSettingsRepository>()
+                .settingsFor(exchangeId);
+            final allocation = PortfolioAllocation.fromLive(data);
+            return AllocationPieChart(
+              slices: allocation.displaySlices(),
+              breachHints: allocation.breachHints(settings),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
         Text('Balances', style: theme.textTheme.large),
         const SizedBox(height: 8),
         if (data.balances.isEmpty)
