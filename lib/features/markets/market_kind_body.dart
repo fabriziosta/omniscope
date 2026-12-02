@@ -181,7 +181,6 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
 /// omitted — the list is a single globally sorted run.
 class _VirtualizedExchangeQuotes extends StatelessWidget {
   const _VirtualizedExchangeQuotes({
-    super.key,
     required this.group,
     required this.sortMode,
     required this.onOpenAsset,
