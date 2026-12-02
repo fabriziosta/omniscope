@@ -167,9 +167,9 @@ void main() {
         currentChatId: 'c_a',
       ).toAgentSummary();
 
-      expect(text, contains('Focus symbol ownership (exclusive'));
-      expect(text, contains('AAPL→"Alpha" [c_a] (this chat)'));
-      expect(text, contains('ETH_USD→"Beta" [c_b]'));
+      expect(text, contains('Focus symbol ownership (exclusive per portfolio)'));
+      expect(text, contains('AAPL@unset→"Alpha" [c_a] (this chat)'));
+      expect(text, contains('ETH_USD@unset→"Beta" [c_b]'));
     });
 
     test('empty Autopilot and Schedule off', () async {
@@ -276,7 +276,7 @@ void main() {
       );
       expect(
         AgentRolePrompts.focusSymbolsPreamble(const []),
-        contains('exclusive across chats'),
+        contains('exclusive per Autopilot portfolio'),
       );
       expect(
         AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
@@ -288,7 +288,7 @@ void main() {
       );
       expect(
         AgentRolePrompts.focusSymbolsPreamble(const ['BRK-B']),
-        contains('exclusive across chats'),
+        contains('exclusive per Autopilot portfolio'),
       );
     });
 
