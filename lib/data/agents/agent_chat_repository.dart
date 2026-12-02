@@ -7,6 +7,7 @@ import '../settings/user_config_store.dart';
 import 'agent_app_settings.dart';
 import 'chat_agent_settings.dart';
 import 'chat_models.dart';
+import 'chat_operation.dart';
 import 'models.dart';
 
 /// Persists agent-agnostic chat threads on device.
@@ -39,6 +40,7 @@ class AgentChatRepository extends ChangeNotifier {
   AgentChatsState get state => _state;
   bool get isReady => _ready;
 
+  /// Pinned first, then newest [AgentChatThread.lastActivityAt].
   List<AgentChatThread> get threads => _state.sortedByUpdated;
 
   AgentChatThread threadFor(String chatId) => _state.threadFor(chatId);
@@ -74,6 +76,10 @@ class AgentChatRepository extends ChangeNotifier {
     final existing = _state.byId(chatId);
     if (existing == null) return null;
     if (existing.scheduleEnabled) return null;
+    if (!existing.operation.isSchedulable) {
+      return 'Schedule needs an Investing, Opportunity search, or Tutoring '
+          'operation first — chat so the agent picks one.';
+    }
     if (canEnableSchedule) return null;
     return 'Schedule limit: at most $maxScheduleEnabledChats chats. '
         'Turn one off first.';
@@ -154,26 +160,86 @@ class AgentChatRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Thread that currently owns [symbol] in its focus list, if any.
-  AgentChatThread? chatOwningFocusSymbol(String symbol) {
+  /// Effective portfolio key for focus exclusivity (empty when unset).
+  static String focusPortfolioKey(AgentChatThread thread) {
+    return thread.agentSettings.autopilotExchangeId?.trim() ?? '';
+  }
+
+  /// Thread that owns [symbol] for the same portfolio scope, if any.
+  ///
+  /// - With [portfolioId]: match that Autopilot portfolio key (use `''` for unset).
+  /// - With [chatId] only: match that chat's effective portfolio.
+  /// - With neither: first thread that pins [symbol] on any portfolio.
+  AgentChatThread? chatOwningFocusSymbol(
+    String symbol, {
+    String? portfolioId,
+    String? chatId,
+  }) {
     final want = symbol.trim().toUpperCase();
     if (want.isEmpty) return null;
+    final String? scope;
+    if (portfolioId != null) {
+      scope = portfolioId.trim();
+    } else if (chatId != null && chatId.trim().isNotEmpty) {
+      scope = focusPortfolioKey(threadFor(chatId.trim()));
+    } else {
+      scope = null;
+    }
     for (final thread in _state.threads) {
+      if (scope != null && focusPortfolioKey(thread) != scope) continue;
       if (thread.focusSymbols.contains(want)) return thread;
     }
     return null;
   }
 
-  /// Strip duplicate focus claims across chats (legacy configs).
-  ///
-  /// Winner per symbol: earliest [AgentChatThread.chatId] (creation-time
-  /// embedded in `c_<micros>` ids; stable for legacy ids too).
-  Future<bool> _healFocusSymbolExclusivity() async {
-    final owners = <String, String>{}; // symbol → winning chatId
-    final claimants = <String, List<String>>{}; // symbol → chatIds
+  /// How many chats target [portfolioId] as Autopilot portfolio.
+  int chatCountForPortfolio(String portfolioId) {
+    final id = portfolioId.trim();
+    if (id.isEmpty) return 0;
+    var count = 0;
     for (final thread in _state.threads) {
+      if (thread.agentSettings.autopilotExchangeId?.trim() == id) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /// Deletes every chat whose Autopilot portfolio is [portfolioId].
+  ///
+  /// Used when a practice book is reset or deleted — one chat targets one
+  /// portfolio, so clearing that book removes its chats. Returns the removed
+  /// chat ids (empty when none matched).
+  Future<List<String>> deleteChatsForPortfolio(String portfolioId) async {
+    final id = portfolioId.trim();
+    if (id.isEmpty) return const [];
+    final kept = <AgentChatThread>[];
+    final removedIds = <String>[];
+    for (final thread in _state.threads) {
+      if (thread.agentSettings.autopilotExchangeId?.trim() == id) {
+        removedIds.add(thread.chatId);
+      } else {
+        kept.add(thread);
+      }
+    }
+    if (removedIds.isEmpty) return const [];
+    _state = AgentChatsState(threads: kept);
+    await _persist();
+    notifyListeners();
+    return removedIds;
+  }
+
+  /// Strip duplicate focus claims across chats for the same portfolio.
+  ///
+  /// Winner per (symbol, portfolio): earliest [AgentChatThread.chatId].
+  Future<bool> _healFocusSymbolExclusivity() async {
+    final owners = <String, String>{}; // composite → winning chatId
+    final claimants = <String, List<String>>{}; // composite → chatIds
+    for (final thread in _state.threads) {
+      final scope = focusPortfolioKey(thread);
       for (final sym in thread.focusSymbols) {
-        (claimants[sym] ??= []).add(thread.chatId);
+        final key = '$scope\u0000$sym';
+        (claimants[key] ??= []).add(thread.chatId);
       }
     }
     var needsHeal = false;
@@ -187,9 +253,10 @@ class AgentChatRepository extends ChangeNotifier {
     final healed = <AgentChatThread>[];
     var changed = false;
     for (final thread in _state.threads) {
+      final scope = focusPortfolioKey(thread);
       final kept = <String>[
         for (final sym in thread.focusSymbols)
-          if (owners[sym] == thread.chatId) sym,
+          if (owners['$scope\u0000$sym'] == thread.chatId) sym,
       ];
       if (_sameFocusSymbols(kept, thread.focusSymbols)) {
         healed.add(thread);
@@ -249,12 +316,21 @@ class AgentChatRepository extends ChangeNotifier {
   Future<AgentChatThread> createChat({
     String? title,
     bool autopilotEnabled = false,
+    String? autopilotExchangeId,
   }) async {
-    final thread = AgentChatThread.empty(
+    final preferred = autopilotExchangeId?.trim();
+    var thread = AgentChatThread.empty(
       chatId: AgentChatThread.newChatId(),
       title: title?.trim().isNotEmpty == true ? title!.trim() : 'New chat',
       autopilotEnabled: autopilotEnabled,
     ).copyWith(updatedAt: DateTime.now().toUtc());
+    if (preferred != null && preferred.isNotEmpty) {
+      thread = thread.copyWith(
+        agentSettings: thread.agentSettings.copyWith(
+          autopilotExchangeId: preferred,
+        ),
+      );
+    }
     _state = _state.withThread(thread);
     await _persist();
     notifyListeners();
@@ -484,8 +560,9 @@ class AgentChatRepository extends ChangeNotifier {
 
   /// Enables or disables Schedule for one chat. Does not bump [updatedAt].
   ///
-  /// Enabling is refused at [maxScheduleEnabledChats]. A successful enable
-  /// also pins the chat and syncs Mandate [cadencePreference] to the interval.
+  /// Enabling is refused when [ChatOperation.isSchedulable] is false or at
+  /// [maxScheduleEnabledChats]. A successful enable also pins the chat and
+  /// syncs Mandate [cadencePreference] to the interval.
   Future<AgentChatThread> setScheduleEnabled(
     String chatId, {
     required bool enabled,
@@ -495,7 +572,10 @@ class AgentChatRepository extends ChangeNotifier {
       return _state.threadFor(chatId);
     }
     if (existing.scheduleEnabled == enabled) return existing;
-    if (enabled && !canEnableSchedule) return existing;
+    if (enabled) {
+      if (!existing.operation.isSchedulable) return existing;
+      if (!canEnableSchedule) return existing;
+    }
     final next = enabled
         ? existing.copyWith(
             scheduleEnabled: true,
@@ -505,6 +585,37 @@ class AgentChatRepository extends ChangeNotifier {
             ),
           )
         : existing.copyWith(scheduleEnabled: false);
+    _state = _state.withThread(next);
+    await _persist();
+    notifyListeners();
+    return next;
+  }
+
+  /// Updates the orchestrator-derived [ChatOperation] (and optional role id).
+  ///
+  /// Does not bump [updatedAt]. Clears [operationRoleId] when [roleId] is null
+  /// or blank.
+  Future<AgentChatThread> setOperation(
+    String chatId,
+    ChatOperation operation, {
+    String? roleId,
+  }) async {
+    final existing = _state.byId(chatId);
+    if (existing == null) {
+      return _state.threadFor(chatId);
+    }
+    final trimmed = roleId?.trim();
+    final nextRole =
+        (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    if (existing.operation == operation &&
+        existing.operationRoleId == nextRole) {
+      return existing;
+    }
+    final next = existing.copyWith(
+      operation: operation,
+      operationRoleId: nextRole,
+      clearOperationRoleId: nextRole == null,
+    );
     _state = _state.withThread(next);
     await _persist();
     notifyListeners();
@@ -565,7 +676,8 @@ class AgentChatRepository extends ChangeNotifier {
     return next;
   }
 
-  /// On app reopen: restart countdown for chats with [scheduleResetOnOpen].
+  /// On app reopen: restart countdown only for chats with [scheduleResetOnOpen].
+  /// Default-off chats keep [scheduleLastRunAt] so overdue intervals still fire.
   Future<void> resetSchedulesOnAppOpen(DateTime now) async {
     final stamped = now.toUtc();
     var any = false;
@@ -607,7 +719,7 @@ class AgentChatRepository extends ChangeNotifier {
         scheduleEnabled: true,
         scheduleInterval: app.scheduleInterval,
         scheduleLastRunAt: app.scheduleLastRunAt,
-        scheduleResetOnOpen: true,
+        scheduleResetOnOpen: false,
         pinned: true,
         mandate: target.mandate.copyWith(
           cadencePreference: app.scheduleInterval,
@@ -700,17 +812,17 @@ class AgentChatRepository extends ChangeNotifier {
   }) async {
     final want = symbol.trim().toUpperCase();
     if (want.isEmpty) return null;
-    final owner = chatOwningFocusSymbol(want);
+    final owner = chatOwningFocusSymbol(want, chatId: chatId);
     if (owner != null && owner.chatId != chatId) {
-      return 'Focus symbol $want belongs to chat "${owner.title.trim().isEmpty ? owner.chatId : owner.title.trim()}". '
-          'Open that chat to trade it.';
+      return 'Focus symbol $want belongs to chat "${owner.title.trim().isEmpty ? owner.chatId : owner.title.trim()}" '
+          'for the same portfolio. Open that chat to trade it.';
     }
     if (owner != null) return null;
     final result = await pinFocusSymbols(chatId, [want]);
     if (result.hasConflicts) {
       final c = result.conflicts.first;
-      return 'Focus symbol ${c.symbol} belongs to chat "${c.ownerLabel}". '
-          'Open that chat to trade it.';
+      return 'Focus symbol ${c.symbol} belongs to chat "${c.ownerLabel}" '
+          'for the same portfolio. Open that chat to trade it.';
     }
     return null;
   }
@@ -723,16 +835,18 @@ class AgentChatRepository extends ChangeNotifier {
     final allowed = <String>[];
     final conflicts = <FocusSymbolOwnership>[];
     final seen = <String>{};
+    final scope = focusPortfolioKey(threadFor(chatId));
     for (final raw in symbols) {
       final sym = raw.trim().toUpperCase();
       if (sym.isEmpty || !seen.add(sym)) continue;
-      final owner = chatOwningFocusSymbol(sym);
+      final owner = chatOwningFocusSymbol(sym, portfolioId: scope);
       if (owner != null && owner.chatId != chatId) {
         conflicts.add(
           FocusSymbolOwnership(
             symbol: sym,
             ownerChatId: owner.chatId,
             ownerTitle: owner.title,
+            portfolioId: scope,
           ),
         );
         continue;
@@ -818,22 +932,11 @@ class AgentChatRepository extends ChangeNotifier {
         message.role == AgentChatRole.user) {
       title = _titleFromContent(message.content);
     }
-    final thread = AgentChatThread(
-      chatId: chatId,
+    final thread = existing.copyWith(
       title: title,
       messages: messages,
-      updatedAt: DateTime.now().toUtc(),
-      pinned: existing.pinned,
-      autopilotEnabled: existing.autopilotEnabled,
-      memoryEnabled: existing.memoryEnabled,
-      focusSymbols: existing.focusSymbols,
-      mandate: existing.mandate,
-      agentSettings: existing.agentSettings,
-      scheduleEnabled: existing.scheduleEnabled,
-      scheduleInterval: existing.scheduleInterval,
-      scheduleLastRunAt: existing.scheduleLastRunAt,
-      scheduleResetOnOpen: existing.scheduleResetOnOpen,
-      legacyRoleId: existing.legacyRoleId,
+      // Prefer the message stamp so sidebar order follows lastActivityAt.
+      updatedAt: message.createdAt.toUtc(),
     );
     _state = _state.withThread(thread);
     await _persist();
@@ -867,9 +970,17 @@ class AgentChatRepository extends ChangeNotifier {
   }
 
   /// Clears every persisted agent chat thread on this device.
-  Future<void> clearAllThreads() async {
+  ///
+  /// Returns the chat ids that were removed (for owned-data cascade).
+  Future<List<String>> clearAllThreads() async {
+    final removedIds = [for (final t in _state.threads) t.chatId];
+    if (removedIds.isEmpty) {
+      _state = AgentChatsState.empty;
+      return const [];
+    }
     _state = AgentChatsState.empty;
     await _persist();
     notifyListeners();
+    return removedIds;
   }
 }

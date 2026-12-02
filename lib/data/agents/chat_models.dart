@@ -1,6 +1,7 @@
 import '../../core/formatting.dart';
 import '../settings/mandate_settings.dart';
 import 'chat_agent_settings.dart';
+import 'chat_operation.dart';
 import 'models.dart';
 import 'genkit/agent_peer_delegation.dart';
 
@@ -220,7 +221,9 @@ class AgentChatThread {
     this.scheduleEnabled = false,
     this.scheduleInterval = AgentScheduleInterval.hour1,
     this.scheduleLastRunAt,
-    this.scheduleResetOnOpen = true,
+    this.scheduleResetOnOpen = false,
+    this.operation = ChatOperation.unset,
+    this.operationRoleId,
     this.legacyRoleId,
   });
 
@@ -263,13 +266,24 @@ class AgentChatThread {
   final DateTime? scheduleLastRunAt;
 
   /// When true, reopening the app restarts the countdown for this chat.
-  /// Default on; omit in JSON when true, write `false` when off.
+  /// Default off so [scheduleLastRunAt] survives reload and overdue batches
+  /// still fire; omit in JSON when false, write `true` when on.
   final bool scheduleResetOnOpen;
+
+  /// Last orchestrator-derived work mode (Schedule gates on this).
+  final ChatOperation operation;
+
+  /// Primary specialty id for the current [operation] (e.g. tutoring role).
+  final String? operationRoleId;
 
   /// Present when migrated from a legacy per-role thread.
   final String? legacyRoleId;
 
   bool get isEmpty => messages.isEmpty;
+
+  /// Sidebar sort key: newest message time, or [updatedAt] for empty drafts.
+  DateTime get lastActivityAt =>
+      messages.isEmpty ? updatedAt : messages.last.createdAt;
 
   /// Autopilot + Schedule: user prompts are locked (hands-off).
   bool get isHandsOff => autopilotEnabled && scheduleEnabled;
@@ -308,6 +322,9 @@ class AgentChatThread {
     DateTime? scheduleLastRunAt,
     bool clearScheduleLastRunAt = false,
     bool? scheduleResetOnOpen,
+    ChatOperation? operation,
+    String? operationRoleId,
+    bool clearOperationRoleId = false,
     String? legacyRoleId,
     bool clearLegacyRoleId = false,
   }) {
@@ -328,6 +345,10 @@ class AgentChatThread {
           ? null
           : (scheduleLastRunAt ?? this.scheduleLastRunAt),
       scheduleResetOnOpen: scheduleResetOnOpen ?? this.scheduleResetOnOpen,
+      operation: operation ?? this.operation,
+      operationRoleId: clearOperationRoleId
+          ? null
+          : (operationRoleId ?? this.operationRoleId),
       legacyRoleId:
           clearLegacyRoleId ? null : (legacyRoleId ?? this.legacyRoleId),
     );
@@ -351,8 +372,11 @@ class AgentChatThread {
           'scheduleInterval': scheduleInterval.name,
         if (scheduleLastRunAt != null)
           'scheduleLastRunAt': scheduleLastRunAt!.toUtc().toIso8601String(),
-        // Default on: only persist when explicitly off.
-        if (!scheduleResetOnOpen) 'scheduleResetOnOpen': false,
+        // Default off: only persist when explicitly on.
+        if (scheduleResetOnOpen) 'scheduleResetOnOpen': true,
+        if (operation != ChatOperation.unset) 'operation': operation.name,
+        if (operationRoleId != null && operationRoleId!.trim().isNotEmpty)
+          'operationRoleId': operationRoleId!.trim(),
         if (writeLegacyRoleIdKeys && legacyRoleId != null)
           'legacyRoleId': legacyRoleId,
         // Keep roleId for older readers during transition (v1 only).
@@ -403,7 +427,12 @@ class AgentChatThread {
       scheduleLastRunAt: DateTime.tryParse(
         json['scheduleLastRunAt'] as String? ?? '',
       )?.toUtc(),
-      scheduleResetOnOpen: json['scheduleResetOnOpen'] != false,
+      scheduleResetOnOpen: json['scheduleResetOnOpen'] == true,
+      operation: ChatOperationX.parse(json['operation'] as String?),
+      operationRoleId: (json['operationRoleId'] as String?)?.trim().isNotEmpty ==
+              true
+          ? (json['operationRoleId'] as String).trim()
+          : null,
       legacyRoleId: legacyRoleId,
     );
   }
@@ -419,7 +448,9 @@ class AgentChatThread {
     bool scheduleEnabled = false,
     AgentScheduleInterval scheduleInterval = AgentScheduleInterval.hour1,
     DateTime? scheduleLastRunAt,
-    bool scheduleResetOnOpen = true,
+    bool scheduleResetOnOpen = false,
+    ChatOperation operation = ChatOperation.unset,
+    String? operationRoleId,
   }) {
     return AgentChatThread(
       chatId: chatId,
@@ -435,6 +466,8 @@ class AgentChatThread {
       scheduleInterval: scheduleInterval,
       scheduleLastRunAt: scheduleLastRunAt,
       scheduleResetOnOpen: scheduleResetOnOpen,
+      operation: operation,
+      operationRoleId: operationRoleId,
     );
   }
 
@@ -491,17 +524,21 @@ class AgentChatThread {
   }
 }
 
-/// Another chat already claims this focus symbol (exclusive across chats).
+/// Another chat already claims this focus symbol for the same portfolio.
 class FocusSymbolOwnership {
   const FocusSymbolOwnership({
     required this.symbol,
     required this.ownerChatId,
     required this.ownerTitle,
+    this.portfolioId = '',
   });
 
   final String symbol;
   final String ownerChatId;
   final String ownerTitle;
+
+  /// Effective Autopilot portfolio key (empty when unset).
+  final String portfolioId;
 
   String get ownerLabel {
     final t = ownerTitle.trim();
@@ -545,12 +582,12 @@ class AgentChatsState {
         AgentChatThread.empty(chatId: chatId, title: 'New chat');
   }
 
-  /// Pinned chats first, then newest [AgentChatThread.updatedAt].
+  /// Pinned chats first, then most recent message ([AgentChatThread.lastActivityAt]).
   List<AgentChatThread> get sortedByUpdated {
     final list = List<AgentChatThread>.from(threads);
     list.sort((a, b) {
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-      return b.updatedAt.compareTo(a.updatedAt);
+      return b.lastActivityAt.compareTo(a.lastActivityAt);
     });
     return list;
   }

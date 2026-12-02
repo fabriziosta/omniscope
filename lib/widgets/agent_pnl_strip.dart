@@ -5,7 +5,7 @@ import '../core/brand_colors.dart';
 import '../core/formatting.dart';
 import '../data/agents/agent_pnl_service.dart';
 
-/// Compact profit / loss line for agent fill rollups (chat or Activity).
+/// Compact profit / loss line for agent fill rollups (chat header).
 class AgentPnlStrip extends StatelessWidget {
   const AgentPnlStrip({
     super.key,

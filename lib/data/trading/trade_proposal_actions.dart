@@ -73,6 +73,12 @@ class TradeProposalActions {
     final venues = _tradeExecutor.tradableVenues;
     if (venues.length == 1) return venues.first.id;
     if (_tradeExecutor.liveVenues.isEmpty) {
+      // Prefer primary practice when only paper books exist (may be >1).
+      final practice = venues.where((v) => v.isPractice).toList();
+      if (practice.length == 1) return practice.first.id;
+      if (practice.isNotEmpty && _portfolio != null) {
+        return _portfolio.primaryId;
+      }
       return PortfolioDescriptor.practiceId;
     }
     return null;
@@ -107,7 +113,9 @@ class TradeProposalActions {
   String portfolioDisplayName(String exchangeId) {
     final venue = _tradeExecutor.venueForId(exchangeId);
     if (venue != null) return venue.displayName;
-    if (exchangeId == PortfolioDescriptor.practiceId) return 'Practice';
+    if (PortfolioDescriptor.isPracticeId(exchangeId)) {
+      return _portfolio?.displayNameFor(exchangeId) ?? 'Practice';
+    }
     return exchangeId;
   }
 
@@ -496,9 +504,9 @@ class TradeProposalActions {
   Future<PortfolioAllocation?> _allocationForPortfolio(
     String portfolioId,
   ) async {
-    if (portfolioId == PortfolioDescriptor.practiceId) {
-      final state = _portfolio?.state;
-      if (state == null) return null;
+    if (PortfolioDescriptor.isPracticeId(portfolioId) &&
+        (_portfolio?.containsId(portfolioId) ?? false)) {
+      final state = _portfolio!.stateFor(portfolioId);
       Map<String, double>? lastPrices;
       final market = _marketData;
       if (market != null && state.holdings.isNotEmpty) {
@@ -559,8 +567,10 @@ class TradeProposalActions {
     required TradeProposalSide side,
   }) {
     if (side != TradeProposalSide.sell) return null;
-    if (portfolioId != PortfolioDescriptor.practiceId) return null;
-    final holding = _portfolio?.state.holdingFor(symbol.trim().toUpperCase());
+    if (!PortfolioDescriptor.isPracticeId(portfolioId)) return null;
+    final holding = _portfolio
+        ?.stateFor(portfolioId)
+        .holdingFor(symbol.trim().toUpperCase());
     if (holding == null || holding.shares <= 0) return null;
     return holding.avgCost;
   }

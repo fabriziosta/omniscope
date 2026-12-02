@@ -5,9 +5,12 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/agents/agent_activity_repository.dart';
 import '../../data/agents/agent_chat_repository.dart';
+import '../../data/agents/agent_owned_data_cascade.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/invest_interest_proposal_actions.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
+import '../../data/agents/trade_proposal_repository.dart';
+import '../../data/notifications/app_notification_repository.dart';
 import '../../data/settings/favorites_repository.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_dialog.dart';
@@ -181,6 +184,13 @@ class AgentChatOptions {
       if (!ok || !context.mounted) return false;
     }
     await chats.deleteChat(id);
+    if (!context.mounted) return true;
+    await AgentOwnedDataCascade(
+      notifications: context.read<AppNotificationRepository>(),
+      activity: context.read<AgentActivityRepository>(),
+      trades: context.read<TradeProposalRepository>(),
+      investInterest: context.read<InvestInterestProposalRepository>(),
+    ).deleteForChat(id);
     return true;
   }
 }

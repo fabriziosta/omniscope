@@ -2,11 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../core/app_copy.dart';
 import '../../core/brand_colors.dart';
 import '../../core/fade_page_route.dart';
 import '../../core/formatting.dart';
-import '../../core/shell_navigation.dart';
 import '../../data/agents/agent_launch.dart';
 import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/market_data_client.dart';
@@ -22,11 +20,11 @@ import '../../data/settings/env_secrets_repository.dart';
 import '../../data/settings/settings_listen_keys.dart';
 import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/venues/exchange_portfolio.dart';
-import '../../data/venues/live_venue_capabilities.dart';
 import '../../widgets/agent_launch_button.dart';
 import '../../widgets/allocation_pie_chart.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_text.dart';
+import '../../widgets/app_tooltip.dart';
 import '../../widgets/master_detail_shell.dart';
 import '../../widgets/metric_stat.dart';
 import '../../widgets/overflow_actions_menu.dart';
@@ -34,7 +32,7 @@ import '../../widgets/summary_well.dart';
 import '../../widgets/tappable_nav_row.dart';
 import '../agents/agent_launch_actions.dart';
 import '../asset_detail/asset_detail_screen.dart';
-import '../settings/portfolio_actions.dart';
+import 'portfolio_options_menu.dart';
 import 'portfolio_screen_controller.dart';
 
 class PortfolioScreen extends StatelessWidget {
@@ -82,7 +80,10 @@ class _PortfolioViewState extends State<_PortfolioView> {
     if (!identical(_portfolio, nextPortfolio)) {
       _portfolio?.removeListener(_onPortfolioChanged);
       _portfolio = nextPortfolio..addListener(_onPortfolioChanged);
-      _holdingsSymbols = _symbolsKey(nextPortfolio.state.holdings);
+      _holdingsSymbols = [
+        for (final book in nextPortfolio.books)
+          for (final h in book.state.holdings) h.symbol,
+      ];
     }
   }
 
@@ -105,15 +106,11 @@ class _PortfolioViewState extends State<_PortfolioView> {
 
   void _onPortfolioChanged() {
     if (!mounted || _portfolio == null) return;
-    final next = _symbolsKey(_portfolio!.state.holdings);
+    final next = context.read<PortfolioScreenController>().allPracticeSymbols;
     if (_listEquals(next, _holdingsSymbols)) return;
     _holdingsSymbols = next;
     context.read<PortfolioScreenController>().refreshQuotes();
   }
-
-  static List<String> _symbolsKey(List<Holding> holdings) => [
-        for (final h in holdings) h.symbol,
-      ];
 
   static bool _listEquals(List<String> a, List<String> b) {
     if (a.length != b.length) return false;
@@ -125,7 +122,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
 
   void _select(String id) {
     setState(() => _selectedId = id);
-    if (id != PortfolioDescriptor.practiceId && mounted) {
+    if (!PortfolioDescriptor.isPracticeId(id) && mounted) {
       context.read<PortfolioScreenController>().refreshLivePortfolios();
     }
   }
@@ -138,12 +135,93 @@ class _PortfolioViewState extends State<_PortfolioView> {
     return null;
   }
 
-  Future<void> _confirmReset(BuildContext context) async {
+  void _onPortfolioDeleted(String deletedId) {
+    if (!mounted) return;
+    if (_selectedId != deletedId) return;
+    final portfolio = context.read<PortfolioRepository>();
+    final nicknames = context.read<PortfolioSettingsRepository>().nicknames;
+    final descriptors = PortfolioCatalog.list(
+      registry: context.read<CryptoExchangeRegistry>(),
+      brokerRegistry: context.read<BrokerExchangeRegistry>(),
+      dataSources: context.read<DataSourceSettings>(),
+      practiceBooks: portfolio.books,
+      nicknames: nicknames,
+    );
+    final next = descriptors.isEmpty ? null : descriptors.first.id;
+    setState(() {
+      _selectedId = next ?? PortfolioDescriptor.practiceId;
+    });
+  }
+
+  void _onLiveDisconnected(String venueId) {
+    if (!mounted) return;
+    final portfolio = context.read<PortfolioRepository>();
+    final nicknames = context.read<PortfolioSettingsRepository>().nicknames;
+    final descriptors = PortfolioCatalog.list(
+      registry: context.read<CryptoExchangeRegistry>(),
+      brokerRegistry: context.read<BrokerExchangeRegistry>(),
+      dataSources: context.read<DataSourceSettings>(),
+      practiceBooks: portfolio.books,
+      nicknames: nicknames,
+    );
+    if (_byId(descriptors, venueId) != null) return;
+    final next = descriptors.isEmpty
+        ? PortfolioDescriptor.practiceId
+        : descriptors.first.id;
+    setState(() => _selectedId = next);
+    context.read<PortfolioScreenController>().refreshLivePortfolios();
+  }
+
+  Future<void> _newPractice({VoidCallback? closeNav}) async {
+    final created = await PortfolioOptions.createPractice(context);
+    if (created == null || !mounted) return;
+    _select(created.id);
+    closeNav?.call();
+  }
+
+  Future<void> _connectLive({VoidCallback? closeNav}) async {
+    final pending =
+        context.read<PortfolioScreenController>().pendingLiveClients;
+    final connected = await PortfolioOptions.connectLive(
+      context,
+      pending: pending,
+    );
+    if (!connected || !mounted) return;
+    // Credentials apply asynchronously via EnvSecrets listeners; refresh
+    // and select the venue if it is now ready.
     final controller = context.read<PortfolioScreenController>();
-    final reset = await confirmAndResetPracticePortfolio(context);
-    if (reset && context.mounted) {
-      await controller.refreshQuotes();
+    controller.syncLiveClientsIfNeeded();
+    await controller.refreshLivePortfolios();
+    if (!mounted) return;
+    final portfolio = context.read<PortfolioRepository>();
+    final nicknames = context.read<PortfolioSettingsRepository>().nicknames;
+    final descriptors = PortfolioCatalog.list(
+      registry: context.read<CryptoExchangeRegistry>(),
+      brokerRegistry: context.read<BrokerExchangeRegistry>(),
+      dataSources: context.read<DataSourceSettings>(),
+      practiceBooks: portfolio.books,
+      nicknames: nicknames,
+    );
+    // Prefer a newly ready live venue that was among pending.
+    for (final p in pending) {
+      final match = _byId(descriptors, p.venueId);
+      if (match != null) {
+        _select(match.id);
+        closeNav?.call();
+        return;
+      }
     }
+    closeNav?.call();
+  }
+
+  Widget _optionsMenu(PortfolioDescriptor desc) {
+    final canDelete = context.read<PortfolioRepository>().canDelete;
+    return PortfolioOptionsMenu(
+      descriptor: desc,
+      canDeletePractice: canDelete,
+      onDeleted: () => _onPortfolioDeleted(desc.id),
+      onDisconnected: () => _onLiveDisconnected(desc.id),
+    );
   }
 
   @override
@@ -152,7 +230,8 @@ class _PortfolioViewState extends State<_PortfolioView> {
       (d) => d.priceFormat,
     );
     final portfolio = context.watch<PortfolioRepository>();
-    final state = portfolio.state;
+    final nicknames =
+        context.watch<PortfolioSettingsRepository>().nicknames;
     // Rebuild when exchange credential readiness or source toggles change
     // so Live subgroups appear without listening to unrelated secret edits.
     context.select<EnvSecretsRepository, String>(exchangeCredsFingerprint);
@@ -160,71 +239,115 @@ class _PortfolioViewState extends State<_PortfolioView> {
     final controller = context.watch<PortfolioScreenController>();
     controller.syncLiveClientsIfNeeded();
 
-    final descriptors = controller.portfolios;
+    final descriptors = PortfolioCatalog.list(
+      registry: context.read<CryptoExchangeRegistry>(),
+      brokerRegistry: context.read<BrokerExchangeRegistry>(),
+      dataSources: context.read<DataSourceSettings>(),
+      practiceBooks: portfolio.books,
+      nicknames: nicknames,
+    );
     final pendingLive = controller.pendingLiveClients;
+
+    // Heal selection if the current id was deleted / disconnected.
+    if (_byId(descriptors, _selectedId) == null && descriptors.isNotEmpty) {
+      final fallback = descriptors.first.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_byId(descriptors, _selectedId) == null) {
+          setState(() => _selectedId = fallback);
+        }
+      });
+    }
 
     final selected = _byId(descriptors, _selectedId) ??
         (descriptors.isEmpty ? null : descriptors.first);
-
-    final holdingsValue = controller.holdingsValueFor(state);
-    final paperTotal = controller.paperTotalFor(state);
-    final unrealized = controller.unrealizedFor(state);
 
     if (selected == null) {
       return const SizedBox.shrink();
     }
 
+    final practiceState = selected.isPractice
+        ? portfolio.stateFor(selected.id)
+        : null;
+
     return MasterDetailShell<PortfolioDescriptor>(
       selected: selected,
       sidebarBuilder: (context, highlighted, {required closeNav}) {
-        return MasterDetailNavList(
-          leading: [
-            if (pendingLive.isNotEmpty)
-              _ConnectLivePortfolioCard(pending: pendingLive),
-          ],
-          tiles: [
-            for (final desc in descriptors)
-              MasterDetailNavTile(
-                title: desc.displayName,
-                icon: desc.isPractice
-                    ? LucideIcons.wallet
-                    : LucideIcons.landmark,
-                badge: desc.isPractice
-                    ? const ShadBadge.secondary(
-                        child: Text('Paper'),
-                      )
-                    : const ShadBadge(
-                        child: Text('Live'),
-                      ),
-                meta: desc.isPractice
-                    ? formatDisplayMoney(
-                        paperTotal,
-                        priceFormat,
-                      )
-                    : formatDisplayMoney(
-                        controller.liveByExchange[desc.id]?.totalValue,
-                        priceFormat,
-                      ),
-                selected: highlighted.id == desc.id,
-                onTap: () {
-                  _select(desc.id);
-                  closeNav();
-                },
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ShadButton(
+                    size: ShadButtonSize.sm,
+                    onPressed: portfolio.canCreate
+                        ? () => _newPractice(closeNav: closeNav)
+                        : null,
+                    child: const Text('New practice'),
+                  ),
+                  if (pendingLive.isNotEmpty)
+                    ShadButton.outline(
+                      size: ShadButtonSize.sm,
+                      onPressed: () => _connectLive(closeNav: closeNav),
+                      child: const Text('Connect live'),
+                    ),
+                ],
               ),
+            ),
+            Expanded(
+              child: MasterDetailNavList(
+                tiles: [
+                  for (final desc in descriptors)
+                    _PortfolioNavTile(
+                      key: ValueKey(desc.id),
+                      descriptor: desc,
+                      meta: desc.isPractice
+                          ? formatDisplayMoney(
+                              controller.paperTotalFor(
+                                portfolio.stateFor(desc.id),
+                              ),
+                              priceFormat,
+                            )
+                          : formatDisplayMoney(
+                              controller.liveByExchange[desc.id]?.totalValue,
+                              priceFormat,
+                            ),
+                      selected: highlighted.id == desc.id,
+                      canDeletePractice: portfolio.canDelete,
+                      onOpen: () {
+                        _select(desc.id);
+                        closeNav();
+                      },
+                      onDeleted: () => _onPortfolioDeleted(desc.id),
+                      onDisconnected: () => _onLiveDisconnected(desc.id),
+                    ),
+                ],
+              ),
+            ),
           ],
         );
       },
       contentBuilder: (context, desc, {required onOpenMenu}) {
         if (desc.isPractice) {
+          final state = practiceState ?? portfolio.stateFor(desc.id);
+          final holdingsValue = controller.holdingsValueFor(state);
+          final paperTotal = controller.paperTotalFor(state);
+          final unrealized = controller.unrealizedFor(state);
           return MasterDetailContentPane(
-            key: const ValueKey('portfolio-practice'),
+            key: ValueKey('portfolio-practice-${desc.id}'),
             title: desc.displayName,
             subtitle: 'Fake money for learning — not real funds.',
             onOpenMenu: onOpenMenu,
+            trailing: _optionsMenu(desc),
             body: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
               children: [
                 _PracticeBody(
+                  portfolioId: desc.id,
                   cash: state.cash,
                   holdingsValue: holdingsValue,
                   paperTotal: paperTotal,
@@ -232,7 +355,6 @@ class _PortfolioViewState extends State<_PortfolioView> {
                   holdings: state.holdings,
                   quotes: controller.quotes,
                   quoteError: controller.quoteError,
-                  onReset: () => _confirmReset(context),
                   onOpenHolding: (symbol) {
                     pushFadePage(
                       context,
@@ -254,6 +376,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
           title: desc.displayName,
           subtitle: 'Read-only balances from your API credentials.',
           onOpenMenu: onOpenMenu,
+          trailing: _optionsMenu(desc),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
@@ -275,66 +398,113 @@ class _PortfolioViewState extends State<_PortfolioView> {
   }
 }
 
-/// Soft CTA when Live-capable venues still need API credentials.
-class _ConnectLivePortfolioCard extends StatelessWidget {
-  const _ConnectLivePortfolioCard({required this.pending});
+class _PortfolioNavTile extends StatelessWidget {
+  const _PortfolioNavTile({
+    super.key,
+    required this.descriptor,
+    required this.meta,
+    required this.selected,
+    required this.onOpen,
+    required this.canDeletePractice,
+    this.onDeleted,
+    this.onDisconnected,
+  });
 
-  final List<LiveVenueCapabilities> pending;
+  final PortfolioDescriptor descriptor;
+  final String meta;
+  final bool selected;
+  final VoidCallback onOpen;
+  final bool canDeletePractice;
+  final VoidCallback? onDeleted;
+  final VoidCallback? onDisconnected;
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final names = pending.map((c) => c.displayName).toList();
-    final venues = names.length == 1
-        ? names.single
-        : names.length == 2
-            ? '${names[0]} or ${names[1]}'
-            : '${names.take(names.length - 1).join(', ')}, or ${names.last}';
+    final foreground = selected
+        ? theme.colorScheme.secondaryForeground
+        : theme.colorScheme.foreground;
+    final muted = selected
+        ? theme.colorScheme.secondaryForeground.withValues(alpha: 0.8)
+        : theme.colorScheme.mutedForeground;
+    final icon =
+        descriptor.isPractice ? LucideIcons.wallet : LucideIcons.landmark;
+    final tooltipMessage =
+        meta.isEmpty ? descriptor.displayName : '${descriptor.displayName} · $meta';
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.secondary.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              AppCopy.connectLivePortfolioTitle,
-              style: theme.textTheme.large.copyWith(
-                color: theme.colorScheme.secondaryForeground,
+    return AppTooltip(
+      message: tooltipMessage,
+      wrapDetector: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onOpen,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: selected ? theme.colorScheme.secondary : null,
+              border: Border.all(
+                color: selected
+                    ? theme.colorScheme.secondary
+                    : theme.colorScheme.border,
+              ),
+              borderRadius: theme.radius,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+              child: Row(
+                children: [
+                  Icon(icon, size: 16, color: foreground),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: AppEllipsisText(
+                                descriptor.displayName,
+                                style: theme.textTheme.large
+                                    .copyWith(color: foreground),
+                                maxLines: 2,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (descriptor.isPractice)
+                              const ShadBadge.secondary(
+                                child: Text('Paper'),
+                              )
+                            else
+                              const ShadBadge(
+                                child: Text('Live'),
+                              ),
+                          ],
+                        ),
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          AppEllipsisText(
+                            meta,
+                            style: theme.textTheme.muted.copyWith(
+                              color: muted,
+                              fontSize: 11,
+                            ),
+                            maxLines: 1,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  PortfolioOptionsMenu(
+                    descriptor: descriptor,
+                    canDeletePractice: canDeletePractice,
+                    onDeleted: onDeleted,
+                    onDisconnected: onDisconnected,
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              '${AppCopy.connectLivePortfolioBody} Supported now: $venues.',
-              style: theme.textTheme.small.copyWith(
-                color: theme.colorScheme.secondaryForeground,
-              ),
-            ),
-            const SizedBox(height: 10),
-            ShadButton(
-              size: ShadButtonSize.sm,
-              width: double.infinity,
-              onPressed: () {
-                context.read<ShellNavigationController>().goToSettings(
-                      sectionId: 'dataSources',
-                    );
-              },
-              // ShadButton's inner Row gives Text unbounded width; Flexible
-              // lets ellipsis kick in inside the narrow nav drawer.
-              child: const Flexible(
-                child: Text(
-                  AppCopy.connectLivePortfolioCta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -343,6 +513,7 @@ class _ConnectLivePortfolioCard extends StatelessWidget {
 
 class _PracticeBody extends StatelessWidget {
   const _PracticeBody({
+    required this.portfolioId,
     required this.cash,
     required this.holdingsValue,
     required this.paperTotal,
@@ -350,10 +521,10 @@ class _PracticeBody extends StatelessWidget {
     required this.holdings,
     required this.quotes,
     required this.quoteError,
-    required this.onReset,
     required this.onOpenHolding,
   });
 
+  final String portfolioId;
   final double cash;
   final double holdingsValue;
   final double paperTotal;
@@ -361,7 +532,6 @@ class _PracticeBody extends StatelessWidget {
   final List<Holding> holdings;
   final Map<String, Quote> quotes;
   final String? quoteError;
-  final VoidCallback onReset;
   final ValueChanged<String> onOpenHolding;
 
   @override
@@ -372,7 +542,7 @@ class _PracticeBody extends StatelessWidget {
     );
     final settings = context
         .watch<PortfolioSettingsRepository>()
-        .settingsFor(PortfolioDescriptor.practiceId);
+        .settingsFor(portfolioId);
     final lastPrices = <String, double>{
       for (final e in quotes.entries) e.key: e.value.price,
     };
@@ -394,23 +564,6 @@ class _PracticeBody extends StatelessWidget {
           totalValue: formatDisplayMoney(
             cash + holdingsValue,
             priceFormat,
-          ),
-          trailing: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const AgentLaunchButton(
-                intent: AgentLaunchIntent.explainPortfolio,
-                outline: true,
-                label: 'Review',
-              ),
-              ShadButton.outline(
-                size: ShadButtonSize.sm,
-                onPressed: onReset,
-                child: const Text('Reset'),
-              ),
-            ],
           ),
           stats: [
             MetricStat(

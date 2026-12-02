@@ -100,7 +100,7 @@ class AgentToolRegistry {
     ),
     AgentToolDefinition(
       id: AgentToolIds.getPracticePortfolio,
-      shortDescription: 'Practice (paper) cash and holdings snapshot',
+      shortDescription: 'Portfolio cash and holdings snapshot',
     ),
     AgentToolDefinition(
       id: AgentToolIds.getLiveBalances,

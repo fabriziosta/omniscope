@@ -298,7 +298,12 @@ void main() {
 
   test('sell confirm records realized P&L from Practice avgCost', () async {
     final h = await harness();
-    await h.portfolio.buy(symbol: 'AAPL', shares: 2, price: 100);
+    await h.portfolio.buy(
+      portfolioId: h.portfolio.primaryId,
+      symbol: 'AAPL',
+      shares: 2,
+      price: 100,
+    );
     final proposal = TradeProposal(
       id: 'tp_sell_pnl',
       roleId: 'intradayTrading',

@@ -71,4 +71,64 @@ class AgentActivityRepository extends ConfigListRepository<AgentActivityEvent> {
     notifyListeners();
     return removed;
   }
+
+  /// Drops timeline rows owned by [chatId] (and optionally linked proposals).
+  ///
+  /// Removes events whose [AgentActivityEvent.chatId] matches, or whose
+  /// [AgentActivityEvent.proposalId] is in [proposalIds].
+  Future<int> deleteForChat(
+    String chatId, {
+    Iterable<String> proposalIds = const [],
+  }) async {
+    final id = chatId.trim();
+    final proposals = {
+      for (final raw in proposalIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (id.isEmpty && proposals.isEmpty) return 0;
+    final before = mutableItems.length;
+    mutableItems = [
+      for (final e in mutableItems)
+        if (!((id.isNotEmpty && (e.chatId?.trim() ?? '') == id) ||
+            (e.proposalId != null &&
+                e.proposalId!.trim().isNotEmpty &&
+                proposals.contains(e.proposalId!.trim()))))
+          e,
+    ];
+    final removed = before - mutableItems.length;
+    if (removed == 0) return 0;
+    await persistItems();
+    notifyListeners();
+    return removed;
+  }
+
+  /// Bulk chat-scoped cleanup (portfolio / clear-all).
+  Future<int> deleteForChats(
+    Iterable<String> chatIds, {
+    Iterable<String> proposalIds = const [],
+  }) async {
+    final ids = {
+      for (final raw in chatIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    final proposals = {
+      for (final raw in proposalIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (ids.isEmpty && proposals.isEmpty) return 0;
+    final before = mutableItems.length;
+    mutableItems = [
+      for (final e in mutableItems)
+        if (!(ids.contains(e.chatId?.trim() ?? '') ||
+            (e.proposalId != null &&
+                e.proposalId!.trim().isNotEmpty &&
+                proposals.contains(e.proposalId!.trim()))))
+          e,
+    ];
+    final removed = before - mutableItems.length;
+    if (removed == 0) return 0;
+    await persistItems();
+    notifyListeners();
+    return removed;
+  }
 }

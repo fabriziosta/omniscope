@@ -45,6 +45,27 @@ class AppNotificationRepository extends ChangeNotifier {
 
   int get unreadCount => active.where((n) => !n.read).length;
 
+  /// Unread [AppNotificationKind.agentChatReply] alerts (Agents FAB badge).
+  int get unreadAgentChatReplyCount => active
+      .where(
+        (n) => !n.read && n.kind == AppNotificationKind.agentChatReply,
+      )
+      .length;
+
+  /// Unread reply alerts for one chat (Agents list row attention).
+  int unreadAgentChatReplyCountForChat(String chatId) {
+    final id = chatId.trim();
+    if (id.isEmpty) return 0;
+    return active
+        .where(
+          (n) =>
+              !n.read &&
+              n.kind == AppNotificationKind.agentChatReply &&
+              (n.chatId?.trim() ?? '') == id,
+        )
+        .length;
+  }
+
   AppNotification? byId(String id) {
     if (_configureAgentsNeeded && id == AppNotification.configureAgentsId) {
       return AppNotification.configureAgentsReminder();
@@ -147,6 +168,29 @@ class AppNotificationRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Marks active reply alerts for [chatId] as read (opening that chat).
+  Future<void> markAgentChatRepliesRead(String chatId) async {
+    final id = chatId.trim();
+    if (id.isEmpty) return;
+    var changed = false;
+    final next = <AppNotification>[];
+    for (final n in _items) {
+      if (n.isActive &&
+          !n.read &&
+          n.kind == AppNotificationKind.agentChatReply &&
+          (n.chatId?.trim() ?? '') == id) {
+        next.add(n.copyWith(read: true));
+        changed = true;
+      } else {
+        next.add(n);
+      }
+    }
+    if (!changed) return;
+    _items = next;
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> dismiss(String id) async {
     if (id == AppNotification.configureAgentsId) return;
     final index = _items.indexWhere((n) => n.id == id);
@@ -194,6 +238,59 @@ class AppNotificationRepository extends ChangeNotifier {
     _items = const [];
     await _persist();
     notifyListeners();
+  }
+
+  /// Hard-removes rows matching [test]. Returns how many were removed.
+  Future<int> removeWhere(bool Function(AppNotification n) test) async {
+    final before = _items.length;
+    final next = [for (final n in _items) if (!test(n)) n];
+    if (next.length == before) return 0;
+    _items = next;
+    await _persist();
+    notifyListeners();
+    return before - next.length;
+  }
+
+  /// Hard-removes alerts owned by [chatId] (active or dismissed).
+  Future<int> deleteForChat(String chatId) async {
+    final id = chatId.trim();
+    if (id.isEmpty) return 0;
+    return removeWhere((n) => (n.chatId?.trim() ?? '') == id);
+  }
+
+  /// Hard-removes alerts for any of [chatIds].
+  Future<int> deleteForChats(Iterable<String> chatIds) async {
+    final ids = {
+      for (final raw in chatIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (ids.isEmpty) return 0;
+    return removeWhere((n) => ids.contains(n.chatId?.trim() ?? ''));
+  }
+
+  /// Hard-removes alerts linked to [activityEventId].
+  Future<int> deleteForActivityEvent(String activityEventId) async {
+    final id = activityEventId.trim();
+    if (id.isEmpty) return 0;
+    return removeWhere((n) => (n.activityEventId?.trim() ?? '') == id);
+  }
+
+  /// Hard-removes alerts linked to [proposalId] or any [activityEventIds].
+  Future<int> deleteForProposal(
+    String proposalId, {
+    Iterable<String> activityEventIds = const [],
+  }) async {
+    final id = proposalId.trim();
+    final eventIds = {
+      for (final raw in activityEventIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (id.isEmpty && eventIds.isEmpty) return 0;
+    return removeWhere((n) {
+      if (id.isNotEmpty && (n.proposalId?.trim() ?? '') == id) return true;
+      final eventId = n.activityEventId?.trim() ?? '';
+      return eventId.isNotEmpty && eventIds.contains(eventId);
+    });
   }
 
   bool _isDuplicate(AppNotification a, AppNotification b) {

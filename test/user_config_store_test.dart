@@ -199,9 +199,12 @@ void main() {
     expect(agentApp['autopilotMaxOpenProposals'], 3);
 
     final paper = store.getSlice(UserConfigKeys.paperPortfolio) as Map;
-    expect(paper['cash'], 10000.0);
-    expect(paper['holdings'], isA<List>());
-    expect(paper['startingCash'], 10000.0);
+    expect(paper['order'], ['practice']);
+    final byId = paper['byId'] as Map;
+    final practice = byId['practice'] as Map;
+    expect(practice['cash'], 10000.0);
+    expect(practice['holdings'], isA<List>());
+    expect(practice['startingCash'], 10000.0);
 
     final favorites = store.getSlice(UserConfigKeys.favorites) as Map;
     expect(favorites['symbols'], isA<List>());

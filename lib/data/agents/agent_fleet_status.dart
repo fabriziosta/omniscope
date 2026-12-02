@@ -226,19 +226,21 @@ class AgentFleetStatus {
     } else {
       final labels = [
         for (final o in focusOwnership)
-          '${o.symbol}→"${o.ownerLabel}" [${o.ownerChatId}]'
+          '${o.symbol}@${o.portfolioId.isEmpty ? 'unset' : o.portfolioId}'
+              '→"${o.ownerLabel}" [${o.ownerChatId}]'
               '${o.ownerChatId == current ? ' (this chat)' : ''}',
       ];
       lines.add(
-        '- Focus symbol ownership (exclusive, one chat per ticker): '
+        '- Focus symbol ownership (exclusive per portfolio): '
         '${labels.join('; ')}.',
       );
     }
 
     lines.add(
       'Use this to avoid duplicating work another Autopilot or Schedule '
-      'chat is already handling. Do not pin or trade a focus symbol owned '
-      'by another chat. Do not claim sibling chat contents.',
+      'chat is already handling on the same portfolio. Do not pin or trade '
+      'a focus symbol owned by another chat for the same portfolio. Do not '
+      'claim sibling chat contents.',
     );
     return lines.join('\n');
   }
@@ -250,17 +252,24 @@ class AgentFleetStatus {
     for (final thread in threads) {
       final title =
           thread.title.trim().isEmpty ? thread.chatId : thread.title.trim();
+      final portfolioId =
+          thread.agentSettings.autopilotExchangeId?.trim() ?? '';
       for (final sym in thread.focusSymbols) {
         out.add(
           FocusSymbolOwnership(
             symbol: sym,
             ownerChatId: thread.chatId,
             ownerTitle: title,
+            portfolioId: portfolioId,
           ),
         );
       }
     }
-    out.sort((a, b) => a.symbol.compareTo(b.symbol));
+    out.sort((a, b) {
+      final bySym = a.symbol.compareTo(b.symbol);
+      if (bySym != 0) return bySym;
+      return a.portfolioId.compareTo(b.portfolioId);
+    });
     if (out.length <= maxFocusOwnershipEntries) return out;
     return out.sublist(0, maxFocusOwnershipEntries);
   }

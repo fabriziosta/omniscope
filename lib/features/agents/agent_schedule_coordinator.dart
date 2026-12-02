@@ -10,6 +10,7 @@ import '../../data/agents/agent_memory_repository.dart';
 import '../../data/agents/agent_role_prompts.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/chat_models.dart';
+import '../../data/agents/chat_operation.dart';
 import '../../data/agents/chat_schedule.dart';
 import '../../data/agents/genkit/genkit_agent_runner.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
@@ -175,21 +176,31 @@ class AgentScheduleCoordinator extends ChangeNotifier {
   }
 
   Future<void> _runBatchForChat(AgentChatThread thread, DateTime at) async {
+    // Re-read in case Operation changed since the due scan.
+    final live = _chats.threadFor(thread.chatId);
+    if (!live.scheduleEnabled) return;
+    if (!live.operation.isSchedulable) {
+      await _chats.updateScheduleLastRunAt(thread.chatId, at);
+      return;
+    }
+
     final symbols = ChatSchedule.symbolsForRun(
-      thread,
+      live,
       _favorites.investInterestSymbols,
     );
-    if (symbols.isEmpty) {
+    final needsSymbols = live.operation == ChatOperation.investing ||
+        live.operation == ChatOperation.opportunitySearch;
+    if (needsSymbols && symbols.isEmpty) {
       // Still stamp so we do not spin every poll with an empty symbol list.
       await _chats.updateScheduleLastRunAt(thread.chatId, at);
       return;
     }
 
-    _inFlightChatId = thread.chatId;
+    _inFlightChatId = live.chatId;
     if (!_disposed) notifyListeners();
 
     final controller = AgentChatController(
-      chatId: thread.chatId,
+      chatId: live.chatId,
       agents: _agents,
       chats: _chats,
       marketData: _marketData,
@@ -211,30 +222,74 @@ class AgentScheduleCoordinator extends ChangeNotifier {
       scheduleInFlight: () => true,
     );
 
-    final intervalLabel = thread.scheduleInterval.shortLabel;
-    final mandateSummary = thread.mandate.toAgentSummary();
-    final total = symbols.length;
-
-    await _prewarmScheduleQuotes(symbols);
-
+    final intervalLabel = live.scheduleInterval.shortLabel;
+    final mandateSummary = live.mandate.toAgentSummary();
     final activityEvents = <AgentActivityEvent>[];
     final notifications = <AppNotification>[];
+
+    switch (live.operation) {
+      case ChatOperation.investing:
+        await _runInvestingBatch(
+          controller: controller,
+          thread: live,
+          symbols: symbols,
+          intervalLabel: intervalLabel,
+          mandateSummary: mandateSummary,
+          activityEvents: activityEvents,
+          notifications: notifications,
+        );
+      case ChatOperation.opportunitySearch:
+        await _runOpportunityBatch(
+          controller: controller,
+          thread: live,
+          symbols: symbols,
+          intervalLabel: intervalLabel,
+          mandateSummary: mandateSummary,
+          activityEvents: activityEvents,
+          notifications: notifications,
+        );
+      case ChatOperation.tutoring:
+        await _runTutoringBatch(
+          controller: controller,
+          thread: live,
+          symbols: live.focusSymbols,
+          intervalLabel: intervalLabel,
+          mandateSummary: mandateSummary,
+          activityEvents: activityEvents,
+          notifications: notifications,
+        );
+      case ChatOperation.unset || ChatOperation.other:
+        break;
+    }
+
+    await _activity.addAll(activityEvents);
+    await _notifications.enqueueAll(notifications);
+    await _chats.updateScheduleLastRunAt(thread.chatId, at);
+  }
+
+  Future<void> _runInvestingBatch({
+    required AgentChatController controller,
+    required AgentChatThread thread,
+    required List<String> symbols,
+    required String intervalLabel,
+    required String mandateSummary,
+    required List<AgentActivityEvent> activityEvents,
+    required List<AppNotification> notifications,
+  }) async {
+    final total = symbols.length;
+    await _prewarmScheduleQuotes(symbols);
 
     for (var i = 0; i < symbols.length; i++) {
       if (_disposed || !_resumed) break;
       if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
 
       final symbol = symbols[i];
-      activityEvents.add(
-        AgentActivityEvent(
-          id: AgentActivityEvent.newId(),
-          kind: AgentActivityKind.scheduledRun,
-          roleId: 'orchestrator',
-          createdAt: DateTime.now().toUtc(),
-          symbol: symbol,
-          summary: 'Scheduled run · $symbol',
-        ),
+      final runEvent = _scheduledEvent(
+        chatId: thread.chatId,
+        summary: 'Scheduled investing · $symbol',
+        symbol: symbol,
       );
+      activityEvents.add(runEvent);
 
       final wake = AgentRolePrompts.scheduledRunUserPrompt(
         symbol: symbol,
@@ -254,49 +309,22 @@ class AgentScheduleCoordinator extends ChangeNotifier {
       var failMessage = '';
 
       void absorb(AgentChatSendResult result, {required String label}) {
-        if (result is AgentChatSendOk) {
-          anyOk = true;
-          if (result.proposals.isNotEmpty ||
-              result.proposal != null ||
-              result.investInterestProposal != null) {
-            hasProposal = true;
-          }
-          return;
-        }
-        if (result is AgentChatSendFailed) {
-          failMessage = result.message;
-          activityEvents.add(
-            AgentActivityEvent(
-              id: AgentActivityEvent.newId(),
-              kind: AgentActivityKind.scheduledRun,
-              roleId: 'orchestrator',
-              createdAt: DateTime.now().toUtc(),
-              symbol: symbol,
-              summary:
-                  'Scheduled $label failed · $symbol · ${result.message}',
-            ),
-          );
-          return;
-        }
-        if (result is AgentChatSendBlockedNoExchange ||
-            result is AgentChatSendBlockedNoLlm ||
-            result is AgentChatSendBlockedHandsOff) {
-          failMessage = label == 'trade check'
-              ? 'Trade target unavailable'
-              : result is AgentChatSendBlockedHandsOff
-                  ? 'Chat is hands-off'
-                  : 'LLM unavailable';
-          activityEvents.add(
-            AgentActivityEvent(
-              id: AgentActivityEvent.newId(),
-              kind: AgentActivityKind.scheduledRun,
-              roleId: 'orchestrator',
-              createdAt: DateTime.now().toUtc(),
-              symbol: symbol,
-              summary: 'Scheduled $label blocked · $symbol · $failMessage',
-            ),
-          );
-        }
+        _absorbScheduleResult(
+          result,
+          label: label,
+          symbol: symbol,
+          chatId: thread.chatId,
+          activityEvents: activityEvents,
+          onOk: (ok) {
+            anyOk = true;
+            if (ok.proposals.isNotEmpty ||
+                ok.proposal != null ||
+                ok.investInterestProposal != null) {
+              hasProposal = true;
+            }
+          },
+          onFailMessage: (msg) => failMessage = msg,
+        );
       }
 
       absorb(researchResult, label: 'research');
@@ -320,29 +348,284 @@ class AgentScheduleCoordinator extends ChangeNotifier {
 
       if (!hasProposal) {
         notifications.add(
-          AppNotification(
-            id: AppNotification.newId(),
-            kind: anyOk
-                ? AppNotificationKind.scheduledRunCompleted
-                : AppNotificationKind.scheduledRunFailed,
-            roleId: 'orchestrator',
-            createdAt: DateTime.now().toUtc(),
-            title: 'Scheduled agent run',
-            body: anyOk
-                ? 'Finished $symbol (research + trade check) — '
-                    'open the chat to review.'
-                : 'Run for $symbol needs attention'
-                    '${failMessage.isEmpty ? '.' : ' · $failMessage'}',
-            symbol: symbol,
+          _scheduleNotification(
             chatId: thread.chatId,
+            activityEventId: runEvent.id,
+            symbol: symbol,
+            anyOk: anyOk,
+            failMessage: failMessage,
+            okBody: 'Finished $symbol (research + trade check) — '
+                'open the chat to review.',
           ),
         );
       }
     }
+  }
 
-    await _activity.addAll(activityEvents);
-    await _notifications.enqueueAll(notifications);
-    await _chats.updateScheduleLastRunAt(thread.chatId, at);
+  Future<void> _runOpportunityBatch({
+    required AgentChatController controller,
+    required AgentChatThread thread,
+    required List<String> symbols,
+    required String intervalLabel,
+    required String mandateSummary,
+    required List<AgentActivityEvent> activityEvents,
+    required List<AppNotification> notifications,
+  }) async {
+    final total = symbols.length;
+    await _prewarmScheduleQuotes(symbols);
+
+    for (var i = 0; i < symbols.length; i++) {
+      if (_disposed || !_resumed) break;
+      if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
+
+      final symbol = symbols[i];
+      final runEvent = _scheduledEvent(
+        chatId: thread.chatId,
+        summary: 'Scheduled opportunity search · $symbol',
+        symbol: symbol,
+      );
+      activityEvents.add(runEvent);
+
+      final wake = AgentRolePrompts.scheduledOpportunityRunUserPrompt(
+        symbol: symbol,
+        intervalLabel: intervalLabel,
+        mandateSummary: mandateSummary,
+        index: i + 1,
+        total: total,
+      );
+      final result = await controller.sendRun(
+        symbol: symbol,
+        roleId: 'marketResearch',
+        content: wake,
+      );
+
+      var hasProposal = false;
+      var anyOk = false;
+      var failMessage = '';
+      _absorbScheduleResult(
+        result,
+        label: 'opportunity search',
+        symbol: symbol,
+        chatId: thread.chatId,
+        activityEvents: activityEvents,
+        onOk: (ok) {
+          anyOk = true;
+          if (ok.proposals.isNotEmpty ||
+              ok.proposal != null ||
+              ok.investInterestProposal != null) {
+            hasProposal = true;
+          }
+        },
+        onFailMessage: (msg) => failMessage = msg,
+      );
+
+      if (!hasProposal) {
+        notifications.add(
+          _scheduleNotification(
+            chatId: thread.chatId,
+            activityEventId: runEvent.id,
+            symbol: symbol,
+            anyOk: anyOk,
+            failMessage: failMessage,
+            okBody: 'Finished $symbol (opportunity search) — '
+                'open the chat to review.',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _runTutoringBatch({
+    required AgentChatController controller,
+    required AgentChatThread thread,
+    required List<String> symbols,
+    required String intervalLabel,
+    required String mandateSummary,
+    required List<AgentActivityEvent> activityEvents,
+    required List<AppNotification> notifications,
+  }) async {
+    final tutorRole = thread.operationRoleId == 'cryptoSpotGuide'
+        ? 'cryptoSpotGuide'
+        : 'marketsLiteracy';
+
+    if (symbols.isEmpty) {
+      final runEvent = _scheduledEvent(
+        chatId: thread.chatId,
+        summary: 'Scheduled tutoring · Markets refresher',
+      );
+      activityEvents.add(runEvent);
+      final wake = AgentRolePrompts.scheduledMarketsTutorRefreshPrompt(
+        intervalLabel: intervalLabel,
+        mandateSummary: mandateSummary,
+      );
+      final result = await controller.sendRun(
+        symbol: '',
+        roleId: 'marketsLiteracy',
+        content: wake,
+      );
+      var anyOk = false;
+      var failMessage = '';
+      _absorbScheduleResult(
+        result,
+        label: 'tutoring',
+        symbol: null,
+        chatId: thread.chatId,
+        activityEvents: activityEvents,
+        onOk: (_) => anyOk = true,
+        onFailMessage: (msg) => failMessage = msg,
+      );
+      notifications.add(
+        _scheduleNotification(
+          chatId: thread.chatId,
+          activityEventId: runEvent.id,
+          symbol: null,
+          anyOk: anyOk,
+          failMessage: failMessage,
+          okBody: 'Finished Markets tutoring refresher — '
+              'open the chat to review.',
+        ),
+      );
+      return;
+    }
+
+    final total = symbols.length;
+    await _prewarmScheduleQuotes(symbols);
+
+    for (var i = 0; i < symbols.length; i++) {
+      if (_disposed || !_resumed) break;
+      if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
+
+      final symbol = symbols[i];
+      final runEvent = _scheduledEvent(
+        chatId: thread.chatId,
+        summary: 'Scheduled tutoring · $symbol',
+        symbol: symbol,
+      );
+      activityEvents.add(runEvent);
+
+      final wake = AgentRolePrompts.scheduledTutorRunUserPrompt(
+        symbol: symbol,
+        intervalLabel: intervalLabel,
+        roleId: tutorRole,
+        mandateSummary: mandateSummary,
+        index: i + 1,
+        total: total,
+      );
+      final result = await controller.sendRun(
+        symbol: symbol,
+        roleId: tutorRole,
+        content: wake,
+      );
+
+      var anyOk = false;
+      var failMessage = '';
+      _absorbScheduleResult(
+        result,
+        label: 'tutoring',
+        symbol: symbol,
+        chatId: thread.chatId,
+        activityEvents: activityEvents,
+        onOk: (_) => anyOk = true,
+        onFailMessage: (msg) => failMessage = msg,
+      );
+
+      notifications.add(
+        _scheduleNotification(
+          chatId: thread.chatId,
+          activityEventId: runEvent.id,
+          symbol: symbol,
+          anyOk: anyOk,
+          failMessage: failMessage,
+          okBody: 'Finished $symbol (tutoring) — open the chat to review.',
+        ),
+      );
+    }
+  }
+
+  AgentActivityEvent _scheduledEvent({
+    required String chatId,
+    required String summary,
+    String? symbol,
+  }) {
+    return AgentActivityEvent(
+      id: AgentActivityEvent.newId(),
+      kind: AgentActivityKind.scheduledRun,
+      roleId: 'orchestrator',
+      createdAt: DateTime.now().toUtc(),
+      chatId: chatId,
+      symbol: symbol,
+      summary: summary,
+    );
+  }
+
+  AppNotification _scheduleNotification({
+    required String chatId,
+    required String activityEventId,
+    required String? symbol,
+    required bool anyOk,
+    required String failMessage,
+    required String okBody,
+  }) {
+    return AppNotification(
+      id: AppNotification.newId(),
+      kind: anyOk
+          ? AppNotificationKind.scheduledRunCompleted
+          : AppNotificationKind.scheduledRunFailed,
+      roleId: 'orchestrator',
+      createdAt: DateTime.now().toUtc(),
+      title: 'Scheduled agent run',
+      body: anyOk
+          ? okBody
+          : 'Run${symbol == null ? '' : ' for $symbol'} needs attention'
+              '${failMessage.isEmpty ? '.' : ' · $failMessage'}',
+      symbol: symbol,
+      chatId: chatId,
+      activityEventId: activityEventId,
+    );
+  }
+
+  void _absorbScheduleResult(
+    AgentChatSendResult result, {
+    required String label,
+    required String? symbol,
+    required String chatId,
+    required List<AgentActivityEvent> activityEvents,
+    required void Function(AgentChatSendOk ok) onOk,
+    required void Function(String message) onFailMessage,
+  }) {
+    final symPart = symbol == null ? '' : ' · $symbol';
+    if (result is AgentChatSendOk) {
+      onOk(result);
+      return;
+    }
+    if (result is AgentChatSendFailed) {
+      onFailMessage(result.message);
+      activityEvents.add(
+        _scheduledEvent(
+          chatId: chatId,
+          summary: 'Scheduled $label failed$symPart · ${result.message}',
+          symbol: symbol,
+        ),
+      );
+      return;
+    }
+    if (result is AgentChatSendBlockedNoExchange ||
+        result is AgentChatSendBlockedNoLlm ||
+        result is AgentChatSendBlockedHandsOff) {
+      final failMessage = label == 'trade check'
+          ? 'Trade target unavailable'
+          : result is AgentChatSendBlockedHandsOff
+              ? 'Chat is hands-off'
+              : 'LLM unavailable';
+      onFailMessage(failMessage);
+      activityEvents.add(
+        _scheduledEvent(
+          chatId: chatId,
+          summary: 'Scheduled $label blocked$symPart · $failMessage',
+          symbol: symbol,
+        ),
+      );
+    }
   }
 
   Future<void> _prewarmScheduleQuotes(List<String> symbols) async {

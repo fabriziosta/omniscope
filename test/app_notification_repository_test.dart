@@ -136,6 +136,14 @@ void main() {
         repo.active.firstWhere((n) => n.chatId == 'c_a').body,
         'Second',
       );
+      expect(repo.unreadAgentChatReplyCount, 2);
+      expect(repo.unreadAgentChatReplyCountForChat('c_a'), 1);
+      expect(repo.unreadAgentChatReplyCountForChat('c_b'), 1);
+
+      await repo.markAgentChatRepliesRead('c_a');
+      expect(repo.unreadAgentChatReplyCountForChat('c_a'), 0);
+      expect(repo.unreadAgentChatReplyCount, 1);
+      expect(repo.active.firstWhere((n) => n.chatId == 'c_a').read, isTrue);
     });
 
     test('sticky configure-Agents reminder stays unread and undismissable',

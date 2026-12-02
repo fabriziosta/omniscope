@@ -10,7 +10,6 @@ import '../../widgets/app_tooltip.dart';
 enum SettingsNavSection {
   appearance,
   dataSources,
-  portfolios,
   agents,
   dataAndPrivacy,
 }
@@ -27,7 +26,6 @@ extension SettingsNavSectionX on SettingsNavSection {
   String get title => switch (this) {
         SettingsNavSection.appearance => 'Appearance',
         SettingsNavSection.dataSources => 'Data sources',
-        SettingsNavSection.portfolios => 'Portfolios',
         SettingsNavSection.agents => 'Agents',
         SettingsNavSection.dataAndPrivacy => 'Data & privacy',
       };
@@ -37,8 +35,6 @@ extension SettingsNavSectionX on SettingsNavSection {
           'Brightness, color set, lists, numbers, charts',
         SettingsNavSection.dataSources =>
           'Market providers, crypto venues, credentials',
-        SettingsNavSection.portfolios =>
-          'Practice cash, diversification, live connections',
         SettingsNavSection.agents =>
           'LLM keys, models, shared memory, and Schedule',
         SettingsNavSection.dataAndPrivacy => 'Config path and backup',
@@ -47,7 +43,6 @@ extension SettingsNavSectionX on SettingsNavSection {
   IconData get icon => switch (this) {
         SettingsNavSection.appearance => LucideIcons.palette,
         SettingsNavSection.dataSources => LucideIcons.database,
-        SettingsNavSection.portfolios => LucideIcons.wallet,
         SettingsNavSection.agents => LucideIcons.sparkles,
         SettingsNavSection.dataAndPrivacy => LucideIcons.shield,
       };
@@ -69,21 +64,6 @@ extension SettingsNavSectionX on SettingsNavSection {
             SettingsNavSubsection(id: 'cryptoVenues', title: 'Crypto venues'),
             SettingsNavSubsection(id: 'brokers', title: 'Brokers'),
             SettingsNavSubsection(id: 'credentials', title: 'Credentials'),
-          ],
-        SettingsNavSection.portfolios => const [
-            SettingsNavSubsection(id: 'startingCash', title: 'Starting cash'),
-            SettingsNavSubsection(
-              id: 'resetPractice',
-              title: 'Reset practice holdings',
-            ),
-            SettingsNavSubsection(
-              id: 'diversification',
-              title: 'Diversification',
-            ),
-            SettingsNavSubsection(
-              id: 'livePortfolios',
-              title: 'Live portfolios',
-            ),
           ],
         SettingsNavSection.agents => const [
             SettingsNavSubsection(

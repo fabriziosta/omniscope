@@ -3,6 +3,7 @@ import '../crypto/crypto_exchange_registry.dart';
 import '../market/market_data_client.dart';
 import '../portfolio/portfolio_catalog.dart';
 import '../portfolio/portfolio_repository.dart';
+import '../portfolio/portfolio_settings_repository.dart';
 import '../settings/data_source_settings.dart';
 import 'broker_exchange_client.dart';
 import 'broker_exchange_registry.dart';
@@ -13,7 +14,7 @@ abstract class TradeExecutor {
   /// True when at least one target can accept orders (Practice is always one).
   bool get canTrade;
 
-  /// Practice first, then enabled live venues that can place orders.
+  /// Practice books first, then enabled live venues that can place orders.
   List<TradableVenue> get tradableVenues;
 
   /// Live venues only (excludes Practice).
@@ -52,26 +53,47 @@ class RoutingTradeExecutor implements TradeExecutor {
     required this.dataSources,
     required this.portfolio,
     required this.marketData,
+    this.portfolioSettings,
   });
 
   final CryptoExchangeRegistry cryptoRegistry;
   final BrokerExchangeRegistry brokerRegistry;
   final DataSourceSettings dataSources;
-  final PortfolioRepository portfolio;
+  final PracticePortfolioStore portfolio;
   final MarketDataClient marketData;
-
-  static const TradableVenue practiceVenue = TradableVenue(
-    id: PortfolioDescriptor.practiceId,
-    displayName: 'Practice',
-    kind: TradableVenueKind.practice,
-  );
+  final PortfolioSettingsRepository? portfolioSettings;
 
   bool _cryptoEnabled(String id) => dataSources.isCryptoEnabled(id);
 
   bool _brokerEnabled(String id) => dataSources.isBrokerEnabled(id);
 
+  String _liveDisplayName(String id, String venueName) {
+    return portfolioSettings?.displayNameFor(id, venueName) ?? venueName;
+  }
+
   @override
   bool get canTrade => tradableVenues.isNotEmpty;
+
+  List<TradableVenue> get practiceVenues {
+    final books = portfolio.books;
+    if (books.isEmpty) {
+      return [
+        TradableVenue(
+          id: PortfolioDescriptor.practiceId,
+          displayName: 'Practice',
+          kind: TradableVenueKind.practice,
+        ),
+      ];
+    }
+    return [
+      for (final book in books)
+        TradableVenue(
+          id: book.id,
+          displayName: book.displayName,
+          kind: TradableVenueKind.practice,
+        ),
+    ];
+  }
 
   @override
   List<TradableVenue> get liveVenues {
@@ -80,7 +102,10 @@ class RoutingTradeExecutor implements TradeExecutor {
       venues.add(
         TradableVenue(
           id: client.exchange.id,
-          displayName: client.exchange.displayName,
+          displayName: _liveDisplayName(
+            client.exchange.id,
+            client.exchange.displayName,
+          ),
           kind: TradableVenueKind.crypto,
         ),
       );
@@ -89,7 +114,10 @@ class RoutingTradeExecutor implements TradeExecutor {
       venues.add(
         TradableVenue(
           id: client.broker.id,
-          displayName: client.broker.displayName,
+          displayName: _liveDisplayName(
+            client.broker.id,
+            client.broker.displayName,
+          ),
           kind: TradableVenueKind.broker,
         ),
       );
@@ -98,7 +126,7 @@ class RoutingTradeExecutor implements TradeExecutor {
   }
 
   @override
-  List<TradableVenue> get tradableVenues => [practiceVenue, ...liveVenues];
+  List<TradableVenue> get tradableVenues => [...practiceVenues, ...liveVenues];
 
   @override
   TradableVenue? venueForId(String exchangeId) {
@@ -124,6 +152,7 @@ class RoutingTradeExecutor implements TradeExecutor {
 
   Future<OrderResult> _submitPaper(OrderRequest request) async {
     final symbol = request.symbol.trim().toUpperCase();
+    final portfolioId = request.exchangeId.trim();
     try {
       final quotes = await marketData.getQuotes([symbol]);
       if (quotes.isEmpty || quotes.first.price <= 0) {
@@ -132,11 +161,13 @@ class RoutingTradeExecutor implements TradeExecutor {
       final price = quotes.first.price;
       final result = switch (request.side) {
         OrderSide.buy => await portfolio.buy(
+            portfolioId: portfolioId,
             symbol: symbol,
             shares: request.quantity,
             price: price,
           ),
         OrderSide.sell => await portfolio.sell(
+            portfolioId: portfolioId,
             symbol: symbol,
             shares: request.quantity,
             price: price,
@@ -171,7 +202,8 @@ class RoutingTradeExecutor implements TradeExecutor {
       return const OrderResult.fail('Symbol is required.');
     }
 
-    if (exchangeId == PortfolioDescriptor.practiceId) {
+    if (PortfolioDescriptor.isPracticeId(exchangeId) &&
+        portfolio.containsId(exchangeId)) {
       return _submitPaper(request);
     }
 
@@ -195,7 +227,8 @@ class RoutingTradeExecutor implements TradeExecutor {
 
     return OrderResult.fail(
       'No connected portfolio can trade for "$exchangeId". '
-      'Choose Practice or configure credentials under Settings → Data sources.',
+      'Choose a Practice portfolio or configure credentials under '
+      'Settings → Data sources.',
     );
   }
 }

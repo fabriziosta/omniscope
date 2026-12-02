@@ -50,6 +50,8 @@ class OmniscopeAgentToolDeps {
   const OmniscopeAgentToolDeps({
     required this.marketData,
     this.practice,
+    this.practiceFor,
+    this.practiceDisplayNameFor,
     this.liveVenue,
     this.symbolHint,
     this.investInterestSymbols = const [],
@@ -73,7 +75,15 @@ class OmniscopeAgentToolDeps {
   });
 
   final MarketDataClient marketData;
+
+  /// Preferred / default practice book state for this turn (legacy).
   final PortfolioState? practice;
+
+  /// Resolve a practice book by id (multi-practice).
+  final PortfolioState? Function(String portfolioId)? practiceFor;
+
+  /// Display name for a practice book id.
+  final String Function(String portfolioId)? practiceDisplayNameFor;
   final LiveVenueCapabilities? liveVenue;
   final String? symbolHint;
 

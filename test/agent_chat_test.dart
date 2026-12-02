@@ -121,7 +121,7 @@ void main() {
       expect(repo.threadFor(created.chatId).title, 'Renamed research');
     });
 
-    test('pinned chats stay on top and persist; append keeps pin', () async {
+    test('pinned chats stay on top; unpinned sort by latest message', () async {
       final store = await memoryConfig();
       final repo = AgentChatRepository(store: store);
       await repo.load();
@@ -147,7 +147,7 @@ void main() {
           id: 'u1',
           role: AgentChatRole.user,
           content: 'Still pinned',
-          createdAt: DateTime.utc(2026, 3, 1),
+          createdAt: DateTime.now().toUtc(),
         ),
       );
       expect(repo.threadFor(older.chatId).pinned, isTrue);
@@ -159,16 +159,31 @@ void main() {
 
       await repo.togglePinned(older.chatId);
       expect(repo.threadFor(older.chatId).pinned, isFalse);
-      // Append bumped older.updatedAt, so it still leads among unpinned.
+      // Latest message keeps older ahead of the empty newer draft.
       expect(repo.threads.map((t) => t.chatId).toList(), [
         older.chatId,
         newer.chatId,
       ]);
 
-      await repo.setPinned(newer.chatId, pinned: true);
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await repo.append(
+        chatId: newer.chatId,
+        message: AgentChatMessage(
+          id: 'u2',
+          role: AgentChatRole.user,
+          content: 'Newer speaks',
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
       expect(repo.threads.map((t) => t.chatId).toList(), [
         newer.chatId,
         older.chatId,
+      ]);
+
+      await repo.setPinned(older.chatId, pinned: true);
+      expect(repo.threads.map((t) => t.chatId).toList(), [
+        older.chatId,
+        newer.chatId,
       ]);
     });
 
@@ -408,7 +423,8 @@ void main() {
         AgentRolePrompts.runUserPromptDraft(roleId: 'marketResearch'),
         allOf(
           contains('Invest interest'),
-          contains(AgentRolePrompts.draftSymbolPlaceholder),
+          isNot(contains(AgentRolePrompts.draftSymbolPlaceholder)),
+          isNot(contains('or delete')),
         ),
       );
       expect(
@@ -433,14 +449,23 @@ void main() {
         AgentRolePrompts.runUserPromptDraft(roleId: 'intradayTrading'),
         allOf(
           contains('Invest interest charts'),
-          contains(AgentRolePrompts.draftSymbolPlaceholder),
+          isNot(contains(AgentRolePrompts.draftSymbolPlaceholder)),
+          isNot(contains('or delete')),
           isNot(contains(AgentRolePrompts.draftSidePlaceholder)),
           isNot(contains(AgentRolePrompts.draftQuantityPlaceholder)),
         ),
       );
       expect(
         AgentRolePrompts.runUserPromptDraft(roleId: 'portfolioGuide'),
-        contains(AgentRolePrompts.draftSymbolPlaceholder),
+        allOf(
+          equals('Review my portfolio.'),
+          isNot(contains(AgentRolePrompts.draftSymbolPlaceholder)),
+          isNot(contains('or delete')),
+        ),
+      );
+      expect(
+        AgentRolePrompts.runUserPromptDraft(roleId: 'liveBalanceExplainer'),
+        equals('Explain my live balances.'),
       );
       expect(AgentRolePrompts.supportsTradeProposals('liveBalanceExplainer'), isFalse);
       expect(AgentRolePrompts.usesLiveBalanceContext('liveBalanceExplainer'), isTrue);
@@ -456,16 +481,14 @@ void main() {
       expect(
         AgentRolePrompts.unresolvedDraftPlaceholderMessage(
           roleId: 'marketResearch',
-          text:
-              'Suggest investment ideas. Optional focus: SYMBOL '
-              '(or delete that sentence).',
+          text: 'Suggest investment ideas worth adding to Invest interest.',
         ),
         isNull,
       );
       expect(
         AgentRolePrompts.unresolvedDraftPlaceholderMessage(
           roleId: 'portfolioGuide',
-          text: 'Review my portfolio. Focus on SYMBOL (or delete this sentence).',
+          text: 'Review my portfolio.',
         ),
         isNull,
       );
@@ -473,8 +496,9 @@ void main() {
         AgentRolePrompts.unresolvedDraftPlaceholderMessage(
           roleId: 'intradayTrading',
           text:
-              'Trade check: scan Invest interest charts. '
-              'Optional focus: SYMBOL (or delete that sentence).',
+              'Trade check: scan Invest interest charts, pick a setup '
+              'or ask Market Research for new opportunities, evaluate '
+              'before proposing a trade.',
         ),
         isNull,
       );

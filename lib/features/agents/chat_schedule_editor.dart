@@ -4,9 +4,11 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/chat_models.dart';
+import '../../data/agents/chat_operation.dart';
 import '../../data/agents/models.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/operation_status_pill.dart';
 import '../settings/settings_option_tiles.dart';
 
 /// Opens a dialog to edit this chat's Schedule cadence.
@@ -48,10 +50,12 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
       (interval, interval.shortLabel),
   ];
 
+  bool get _schedulable => widget.thread.operation.isSchedulable;
+
   @override
   void initState() {
     super.initState();
-    _enabled = widget.thread.scheduleEnabled;
+    _enabled = widget.thread.scheduleEnabled && _schedulable;
     _interval = widget.thread.scheduleInterval;
     _resetOnOpen = widget.thread.scheduleResetOnOpen;
   }
@@ -62,7 +66,8 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
     try {
       final chats = context.read<AgentChatRepository>();
       final id = widget.thread.chatId;
-      if (_enabled && !widget.thread.scheduleEnabled) {
+      final wantEnabled = _enabled && _schedulable;
+      if (wantEnabled && !widget.thread.scheduleEnabled) {
         final block = chats.scheduleEnableBlockReason(id);
         if (block != null) {
           if (mounted) {
@@ -73,7 +78,7 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
       }
       await chats.setScheduleInterval(id, _interval);
       await chats.setScheduleResetOnOpen(id, enabled: _resetOnOpen);
-      await chats.setScheduleEnabled(id, enabled: _enabled);
+      await chats.setScheduleEnabled(id, enabled: wantEnabled);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } finally {
@@ -84,14 +89,24 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
+    final op = widget.thread.operation;
+    final description = _schedulable
+        ? 'While Omniscope is open, periodically replay this chat’s '
+            '${op.shortLabel} operation'
+            '${op == ChatOperation.investing ? ' (research then trade check)' : ''}'
+            '${op == ChatOperation.opportunitySearch ? ' (market research)' : ''}'
+            '${op == ChatOperation.tutoring ? ' (tutor refresher)' : ''}'
+            ' on focus symbols (or Markets → Invest interest when focus is '
+            'empty, except tutoring which can refresh Markets with no focus). '
+            'Cap ${AgentChatRepository.maxScheduleEnabledChats} chats. '
+            'Autopilot + Schedule locks the composer (hands-off).'
+        : 'Schedule needs an Investing, Opportunity search, or Tutoring '
+            'operation first. Chat so the orchestrator picks a specialty — '
+            'Operation is set from that handoff (not manually).';
     return ShadDialog(
       title: const Text('Schedule'),
       description: Text(
-        'While Omniscope is open, periodically Run research then a trade '
-        'check for this chat’s focus symbols (or Markets → Invest interest '
-        'when focus is empty). Cap '
-        '${AgentChatRepository.maxScheduleEnabledChats} chats. '
-        'Autopilot + Schedule locks the composer (hands-off).',
+        description,
         style: theme.textTheme.muted,
       ),
       actions: [
@@ -110,6 +125,18 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text('This schedule will run', style: theme.textTheme.small),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OperationStatusPill(operation: op),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                op.tooltip,
+                style: theme.textTheme.muted,
+              ),
+              const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
@@ -117,7 +144,9 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
                   ),
                   ShadSwitch(
                     value: _enabled,
-                    onChanged: (v) => setState(() => _enabled = v),
+                    onChanged: _schedulable
+                        ? (v) => setState(() => _enabled = v)
+                        : null,
                   ),
                 ],
               ),
@@ -148,9 +177,10 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
               ),
               const SizedBox(height: 6),
               Text(
-                'When on, reopening Omniscope restarts this chat’s countdown '
-                '(full interval before the next run). When off, overdue time '
-                'while closed still counts.',
+                'Last run time is saved in your config. By default, reopening '
+                'Omniscope keeps that stamp — if the interval already passed '
+                'while closed, a run starts right away. Turn this on only if '
+                'you want a full fresh countdown after each reopen.',
                 style: theme.textTheme.muted,
               ),
             ],

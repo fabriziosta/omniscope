@@ -13,10 +13,10 @@ class AgentRolePrompts {
 
   static const _sharedGuardrails =
       'You are a finance helper inside Omniscope, a personal investing and '
-      'trading app. Users may use Practice (simulated paper cash) and/or '
-      'connected live wallets that can hold real money — never treat live '
-      'funds as play money or say investing is "for learning only." '
-      'Never ask for passwords or encourage illegal activity. '
+      'trading app. Portfolio balances and proposed trades involve real '
+      'investing risk — prices can move against the user and losses are '
+      'possible. Never downplay that risk or frame investing as risk-free '
+      'practice. Never ask for passwords or encourage illegal activity. '
       'Keep language plain and non-intimidating. Write like a helpful person '
       'in a chat — short paragraphs and natural sentences — not a report, '
       'brief, or wiki page. Avoid Markdown headings (## / ###) and '
@@ -63,9 +63,9 @@ class AgentRolePrompts {
       'keep post-trade weights inside max position, min cash, and max holdings. '
       'Respect Mandate max notional and daily fill rails across '
       'a basket — do not oversize the sum. action=hold or '
-      'risk_approved=false means do not trade. Suggestions may target '
-      'Practice (paper) or a connected live exchange — the user picks the '
-      'portfolio on Confirm (or uses their Autopilot default).';
+      'risk_approved=false means do not trade. Suggestions target the '
+      'user\'s chosen portfolio — they pick it on Confirm (or use their '
+      'Autopilot default). Size and veto carefully; fills move capital.';
 
   static const Map<String, String> _byRoleId = {
     'marketResearch':
@@ -105,14 +105,12 @@ class AgentRolePrompts {
             'Do not suggest executable buy/sell JSON.',
     'portfolioGuide':
         '$_sharedGuardrails Your role is Portfolio & Allocation Guide. '
-            'Review the user\'s Practice and/or Live portfolio snapshot: '
-            'cash vs holdings, concentration, diversification, cash drag, '
-            'and (for Practice) proposed size vs cash and average cost. '
+            'Review the user\'s portfolio snapshot(s): cash vs holdings, '
+            'concentration, diversification, cash drag, and proposed size '
+            'vs cash and average cost. '
             'Read getPortfolioDiversification for the target book and explain '
             'whether current or proposed weights fit those caps. '
-            'Label Practice as simulated paper cash; treat Live balances as '
-            'real funds when connected. Prefer short conversational replies '
-            'with concrete figures. '
+            'Prefer short conversational replies with concrete figures. '
             'Propose Invest interest updates when diversification suggests a '
             'different watch list (prefer add-only under Autopilot; remove/set '
             'still need Confirm). When a rebalance idea needs a concrete trade '
@@ -122,9 +120,9 @@ class AgentRolePrompts {
             'buy/sell JSON yourself.',
     'intradayTrading':
         '$_sharedGuardrails Your role is Intraday Execution & Risk Control. '
-            'Primary job: size and risk-gate Practice or live buy/sell '
-            'suggestions. Live targets can move real money after Confirm / '
-            'Autopilot — size and veto carefully. '
+            'Primary job: size and risk-gate buy/sell suggestions for the '
+            'target portfolio. After Confirm / Autopilot, fills move '
+            'capital — size and veto carefully. '
             'When the user (or a schedule wake) names specific tickers with '
             'buy / sell / start investing / allocate intent, treat those '
             'named symbols as the trade universe for this turn — emit one '
@@ -154,7 +152,7 @@ class AgentRolePrompts {
             'getPortfolioDiversification; '
             'if evaluation is missing or negative, hold or veto. '
             'Crypto spot quantities are fractional base units — size so the '
-            'notional fits cash (e.g. Practice often cannot buy 1 whole BTC). '
+            'notional fits available cash (often cannot buy 1 whole BTC). '
             'You may propose Invest interest changes (Confirm-gated) when '
             'that tool is available, but prefer Market Research for '
             'discovery — and never substitute an Invest interest add for a '
@@ -309,8 +307,10 @@ class AgentRolePrompts {
         if (s.trim().isNotEmpty) s.trim().toUpperCase(),
     ];
     const exclusivity =
-        'Focus symbols are exclusive across chats: a ticker may be pinned '
-        'in only one chat. If pinChatSymbols refuses because another chat '
+        'Focus symbols are exclusive per Autopilot portfolio: the same '
+        'ticker may be pinned in two chats that target different portfolios, '
+        'but not twice for the same portfolio. If pinChatSymbols refuses '
+        'because another chat '
         'owns a symbol, tell the user which chat owns it and do not invent '
         'a second claim or trade that ticker from this chat.';
     if (cleaned.isEmpty) {
@@ -551,8 +551,6 @@ class AgentRolePrompts {
       quantityPlaceholder: withTradeExtras && (quantity == null || quantity <= 0)
           ? draftQuantityPlaceholder
           : null,
-      forceOptionalSymbolPlaceholder:
-          allowsRunWithoutSymbol(roleId) && trimmed.isEmpty,
     );
   }
 
@@ -618,28 +616,100 @@ class AgentRolePrompts {
     return buf.toString();
   }
 
+  /// Scheduled Opportunity search: market research only (no trade JSON).
+  static String scheduledOpportunityRunUserPrompt({
+    required String symbol,
+    required String intervalLabel,
+    String? mandateSummary,
+    required int index,
+    required int total,
+  }) {
+    final sym = symbol.trim().toUpperCase();
+    final cadence = intervalLabel.trim().isEmpty
+        ? 'on schedule'
+        : 'every ${intervalLabel.trim()}';
+    final buf = StringBuffer(
+      'Scheduled opportunity search ($cadence) · symbol $index of $total: '
+      'Investigate $sym. ',
+    );
+    final mandate = mandateSummary?.trim() ?? '';
+    if (mandate.isNotEmpty) {
+      buf.write('Check Mandate rails ($mandate). ');
+    } else {
+      buf.write('Check Mandate rails. ');
+    }
+    buf.write(
+      'Look for material change vs a quiet hold; propose Invest interest '
+      'diffs only when warranted. Do not emit buy/sell JSON.',
+    );
+    return buf.toString();
+  }
+
+  /// Scheduled tutoring for one focus symbol.
+  static String scheduledTutorRunUserPrompt({
+    required String symbol,
+    required String intervalLabel,
+    required String roleId,
+    String? mandateSummary,
+    required int index,
+    required int total,
+  }) {
+    final sym = symbol.trim().toUpperCase();
+    final cadence = intervalLabel.trim().isEmpty
+        ? 'on schedule'
+        : 'every ${intervalLabel.trim()}';
+    final tutorVerb = roleId == 'cryptoSpotGuide'
+        ? 'Spot primer for $sym'
+        : 'Markets tutor for $sym';
+    final buf = StringBuffer(
+      'Scheduled tutoring ($cadence) · symbol $index of $total: '
+      '$tutorVerb. ',
+    );
+    final mandate = mandateSummary?.trim() ?? '';
+    if (mandate.isNotEmpty) {
+      buf.write('Keep Mandate context in mind ($mandate). ');
+    }
+    buf.write(
+      'Teach in plain language; do not emit buy/sell JSON or Invest interest '
+      'diffs unless the user asked for that separately.',
+    );
+    return buf.toString();
+  }
+
+  /// Scheduled Markets refresher when tutoring has no focus symbols.
+  static String scheduledMarketsTutorRefreshPrompt({
+    required String intervalLabel,
+    String? mandateSummary,
+  }) {
+    final cadence = intervalLabel.trim().isEmpty
+        ? 'on schedule'
+        : 'every ${intervalLabel.trim()}';
+    final buf = StringBuffer(
+      'Scheduled tutoring ($cadence): brief Markets refresher — '
+      'indices vs ETFs vs stocks and how Markets is organized. ',
+    );
+    final mandate = mandateSummary?.trim() ?? '';
+    if (mandate.isNotEmpty) {
+      buf.write('Keep Mandate context in mind ($mandate). ');
+    }
+    buf.write(
+      'Keep it short and plain. Do not emit buy/sell JSON.',
+    );
+    return buf.toString();
+  }
+
   static String runUserPrompt({
     required String roleId,
     required String symbol,
     String? side,
     double? quantity,
     String? quantityPlaceholder,
-    bool forceOptionalSymbolPlaceholder = false,
   }) {
     final sym = symbol.trim().toUpperCase();
     switch (roleId) {
       case 'marketResearch':
         if (sym.isNotEmpty) {
           return 'Investigate $sym.';
-        }
-        if (forceOptionalSymbolPlaceholder) {
-          return 'Suggest investment ideas worth adding to Invest interest. '
-              'Use Mandate, the current Invest interest list, and Markets / '
-              'crypto catalogs — not invented listings. Call '
-              'proposeInvestInterestDiff (add-only) for the symbols you '
-              'recommend in the same turn. '
-              'Optional focus: $draftSymbolPlaceholder '
-              '(or delete that sentence).';
         }
         return 'Suggest investment ideas worth adding to Invest interest. '
             'Use Mandate, the current Invest interest list, and Markets / '
@@ -650,20 +720,12 @@ class AgentRolePrompts {
         final buf = StringBuffer('Explain my live balances.');
         if (sym.isNotEmpty) {
           buf.write(' Focus on $sym.');
-        } else if (forceOptionalSymbolPlaceholder) {
-          buf.write(
-            ' Focus on $draftSymbolPlaceholder (or delete this sentence).',
-          );
         }
         return buf.toString();
       case 'portfolioGuide':
         final buf = StringBuffer('Review my portfolio.');
         if (sym.isNotEmpty) {
           buf.write(' Focus on $sym.');
-        } else if (forceOptionalSymbolPlaceholder) {
-          buf.write(
-            ' Focus on $draftSymbolPlaceholder (or delete this sentence).',
-          );
         }
         if (side != null && side.trim().isNotEmpty) {
           buf.write(' Side: ${side.trim().toLowerCase()}.');
@@ -676,13 +738,6 @@ class AgentRolePrompts {
         return buf.toString();
       case 'intradayTrading':
         if (sym.isEmpty) {
-          if (forceOptionalSymbolPlaceholder) {
-            return 'Trade check: scan Invest interest charts, pick a setup '
-                'or ask Market Research for new opportunities, evaluate '
-                'before proposing a trade. '
-                'Optional focus: $draftSymbolPlaceholder '
-                '(or delete that sentence).';
-          }
           return 'Trade check: scan Invest interest charts, pick a setup '
               'or ask Market Research for new opportunities, evaluate '
               'before proposing a trade.';
@@ -704,21 +759,11 @@ class AgentRolePrompts {
         if (sym.isNotEmpty) {
           return 'Explain the crypto spot pair $sym in plain language.';
         }
-        if (forceOptionalSymbolPlaceholder) {
-          return 'Explain crypto spot trading in Omniscope. '
-              'Optional focus: $draftSymbolPlaceholder '
-              '(or delete that sentence).';
-        }
         return 'Explain crypto spot trading in Omniscope.';
       case 'marketsLiteracy':
         if (sym.isNotEmpty) {
           return 'Explain what kind of instrument $sym is and how it fits '
               'Markets (indices, ETFs, or stocks).';
-        }
-        if (forceOptionalSymbolPlaceholder) {
-          return 'Explain how Markets subgroups differ (indices vs ETFs vs '
-              'stocks). Optional focus: $draftSymbolPlaceholder '
-              '(or delete that sentence).';
         }
         return 'Explain how Markets subgroups differ (indices vs ETFs vs '
             'stocks).';

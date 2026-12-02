@@ -39,3 +39,4 @@ AgentLaunchButton(
 - Spawn Python or remote agent workers from Flutter UI.
 - Claim live brokerage execution from agent output.
 - Invent new agent frameworks per screen — extend intents / role mapping instead.
+- Put status **pills** (Operation, portfolio, Auto-approve, Memory, Schedule, focus chips, etc.) in the **chat title / app bar**. Status pills belong only on Agents **sidebar** list rows. Chat title trailing stays overflow (⋯) only.

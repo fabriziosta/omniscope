@@ -171,7 +171,7 @@ class _AssetDetailQuoteHeader extends StatelessWidget {
       (c) => c.fetchedAt,
     );
     final holding = context.select<PortfolioRepository, Holding?>(
-      (p) => p.state.holdingFor(symbol),
+      (p) => p.holdingAnywhere(symbol),
     );
     final overview = assetOverview(symbol);
     final researchLinks = quote == null

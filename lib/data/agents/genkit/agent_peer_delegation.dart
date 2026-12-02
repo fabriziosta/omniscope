@@ -58,7 +58,7 @@ abstract final class AgentPeerDelegation {
         ' Use to explain live exchange balances and totals.',
       'portfolioGuide' =>
         ' Use for allocation, concentration, diversification caps '
-            '(getPortfolioDiversification), and practice sizing reviews — '
+            '(getPortfolioDiversification), and position sizing reviews — '
             'including a concentration check before trading sizes a sell '
             'or a large buy.',
       'cryptoSpotGuide' =>

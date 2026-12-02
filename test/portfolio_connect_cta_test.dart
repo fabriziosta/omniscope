@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omniscope/core/app_copy.dart';
 import 'package:omniscope/core/brand_colors.dart';
 import 'package:omniscope/core/shell_navigation.dart';
 import 'package:omniscope/data/crypto/crypto_com/crypto_com_exchange_client.dart';
@@ -8,6 +7,7 @@ import 'package:omniscope/data/crypto/crypto_exchange.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_client.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/crypto/exchange_portfolio.dart';
+import 'package:omniscope/data/market/exchange_credentials.dart';
 import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/market/models.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
@@ -17,6 +17,7 @@ import 'package:omniscope/data/settings/display_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
 import 'package:omniscope/data/trading/broker_exchange_registry.dart';
 import 'package:omniscope/data/trading/order_models.dart';
+import 'package:omniscope/data/venues/venue_catalog.dart';
 import 'package:omniscope/features/portfolio/portfolio_screen.dart';
 import 'package:omniscope/widgets/master_detail_shell.dart';
 import 'package:provider/provider.dart';
@@ -82,7 +83,7 @@ class _PendingLiveCryptoClient
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Portfolio suggests exchange credentials when Live is locked', (
+  testWidgets('Portfolio Connect live opens credentials in place', (
     tester,
   ) async {
     final store = await memoryConfig();
@@ -97,6 +98,9 @@ void main() {
     final portfolioSettings = PortfolioSettingsRepository(store: store);
     await portfolioSettings.load();
     final shellNav = ShellNavigationController();
+    final venueCatalog = VenueCatalog.build(
+      credentialsFor: (_) => ExchangeCredentials.empty,
+    );
 
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -117,6 +121,7 @@ void main() {
           Provider<BrokerExchangeRegistry>.value(
             value: BrokerExchangeRegistry.empty,
           ),
+          Provider<VenueCatalog>.value(value: venueCatalog),
           ChangeNotifierProvider<PortfolioRepository>.value(value: portfolio),
           ChangeNotifierProvider<PortfolioSettingsRepository>.value(
             value: portfolioSettings,
@@ -144,14 +149,14 @@ void main() {
     await tester.tap(find.byType(MasterDetailMenuButton));
     await tester.pumpAndSettle();
 
-    expect(find.text(AppCopy.connectLivePortfolioTitle), findsOneWidget);
-    expect(find.text(AppCopy.connectLivePortfolioCta), findsOneWidget);
-    expect(find.textContaining('Supported now: Crypto.com'), findsOneWidget);
+    expect(find.text('Connect live'), findsOneWidget);
+    expect(find.text('New practice'), findsOneWidget);
 
-    await tester.tap(find.text(AppCopy.connectLivePortfolioCta));
-    await tester.pump();
+    await tester.tap(find.text('Connect live'));
+    await tester.pumpAndSettle();
 
-    expect(shellNav.tabIndex, ShellNavigationController.settingsTabIndex);
-    expect(shellNav.takePendingSettingsSectionId(), 'dataSources');
+    expect(find.text('Crypto.com credentials'), findsOneWidget);
+    // Stays on Portfolio — credentials edit in place (no Settings jump).
+    expect(shellNav.tabIndex, isNot(ShellNavigationController.settingsTabIndex));
   });
 }

@@ -10,6 +10,7 @@ import 'package:omniscope/data/agents/agents_repository.dart';
 import 'package:omniscope/data/agents/models.dart';
 import 'package:omniscope/data/agents/invest_interest_proposal_repository.dart';
 import 'package:omniscope/data/agents/chat_models.dart';
+import 'package:omniscope/data/agents/chat_operation.dart';
 import 'package:omniscope/data/agents/chat_schedule.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
@@ -316,8 +317,9 @@ void main() {
       AgentScheduleInterval interval = AgentScheduleInterval.hour1,
       DateTime? lastRun,
       bool autopilot = false,
-      bool resetOnOpen = true,
+      bool resetOnOpen = false,
       List<String> focus = const [],
+      ChatOperation operation = ChatOperation.investing,
     }) {
       return AgentChatThread(
         chatId: 'c1',
@@ -330,8 +332,28 @@ void main() {
         scheduleLastRunAt: lastRun,
         scheduleResetOnOpen: resetOnOpen,
         focusSymbols: focus,
+        operation: operation,
       );
     }
+
+    test('JSON omits reset-on-open when false and restores default off', () {
+      final thread = scheduled(
+        lastRun: DateTime.utc(2026, 6, 1, 12),
+      );
+      final json = thread.toJson();
+      expect(json.containsKey('scheduleResetOnOpen'), isFalse);
+      expect(json['scheduleLastRunAt'], '2026-06-01T12:00:00.000Z');
+      final restored = AgentChatThread.fromJson(json);
+      expect(restored.scheduleResetOnOpen, isFalse);
+      expect(restored.scheduleLastRunAt, DateTime.utc(2026, 6, 1, 12));
+
+      final withReset = scheduled(resetOnOpen: true);
+      expect(withReset.toJson()['scheduleResetOnOpen'], isTrue);
+      expect(
+        AgentChatThread.fromJson(withReset.toJson()).scheduleResetOnOpen,
+        isTrue,
+      );
+    });
 
     test('due math and pill labels', () {
       final now = DateTime.utc(2026, 6, 15, 12, 0);
@@ -360,9 +382,27 @@ void main() {
         waiting,
         now,
         running: false,
+        investInterest: const ['AAPL'],
       )!;
-      expect(line, startsWith('Next trade check in 40m ·'));
+      expect(line, startsWith('Next investing check in 40m ·'));
       expect(line, contains('Confirm still required'));
+
+      final idleUnset = ChatSchedule.tradeCheckStatusLine(
+        scheduled(operation: ChatOperation.unset),
+        now,
+        running: false,
+      )!;
+      expect(idleUnset, contains('idle'));
+      expect(idleUnset, contains('nothing to run'));
+
+      final idleNoSymbols = ChatSchedule.tradeCheckStatusLine(
+        scheduled(focus: const []),
+        now,
+        running: false,
+        investInterest: const [],
+      )!;
+      expect(idleNoSymbols, contains('idle'));
+      expect(idleNoSymbols, contains('Pin focus symbols'));
     });
 
     test('symbolsForRun prefers focus then invest interest', () {
@@ -379,6 +419,72 @@ void main() {
     });
   });
 
+  group('ChatOperation', () {
+    test('fromDelegatedRoleIds priority Investing > Opportunity > Tutoring', () {
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['intradayTrading']),
+        ChatOperation.investing,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const [
+          'marketResearch',
+          'intradayTrading',
+        ]),
+        ChatOperation.investing,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['marketResearch']),
+        ChatOperation.opportunitySearch,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['marketsLiteracy']),
+        ChatOperation.tutoring,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['cryptoSpotGuide']),
+        ChatOperation.tutoring,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['orchestrator']),
+        ChatOperation.other,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const ['liveBalanceExplainer']),
+        ChatOperation.other,
+      );
+      expect(
+        ChatOperationX.fromDelegatedRoleIds(const []),
+        ChatOperation.unset,
+      );
+      expect(
+        ChatOperationX.primaryRoleId(const [
+          'marketResearch',
+          'intradayTrading',
+        ]),
+        'intradayTrading',
+      );
+      expect(
+        ChatOperationX.primaryRoleId(const ['cryptoSpotGuide']),
+        'cryptoSpotGuide',
+      );
+    });
+
+    test('JSON omits unset operation', () {
+      final thread = AgentChatThread.empty(chatId: 'c_op');
+      expect(thread.toJson().containsKey('operation'), isFalse);
+      final withOp = thread.copyWith(
+        operation: ChatOperation.opportunitySearch,
+        operationRoleId: 'marketResearch',
+      );
+      final json = withOp.toJson();
+      expect(json['operation'], 'opportunitySearch');
+      expect(json['operationRoleId'], 'marketResearch');
+      final restored = AgentChatThread.fromJson(json);
+      expect(restored.operation, ChatOperation.opportunitySearch);
+      expect(restored.operationRoleId, 'marketResearch');
+    });
+  });
+
   group('per-chat Schedule repository', () {
     test('enable / interval / reset-on-open / cap', () async {
       final store = await memoryConfig();
@@ -388,6 +494,12 @@ void main() {
       await chats.load();
 
       final a = await chats.createChat(title: 'A');
+      expect(chats.scheduleEnableBlockReason(a.chatId), isNotNull);
+      final refusedUnset =
+          await chats.setScheduleEnabled(a.chatId, enabled: true);
+      expect(refusedUnset.scheduleEnabled, isFalse);
+
+      await chats.setOperation(a.chatId, ChatOperation.investing);
       final enabled = await chats.setScheduleEnabled(a.chatId, enabled: true);
       expect(enabled.scheduleEnabled, isTrue);
       expect(enabled.pinned, isTrue);
@@ -403,15 +515,20 @@ void main() {
         AgentScheduleInterval.minutes15,
       );
 
+      expect(chats.threadFor(a.chatId).scheduleResetOnOpen, isFalse);
+      await chats.setScheduleResetOnOpen(a.chatId, enabled: true);
+      expect(chats.threadFor(a.chatId).scheduleResetOnOpen, isTrue);
       await chats.setScheduleResetOnOpen(a.chatId, enabled: false);
       expect(chats.threadFor(a.chatId).scheduleResetOnOpen, isFalse);
 
       for (var i = 0; i < 4; i++) {
         final t = await chats.createChat(title: 'S$i');
+        await chats.setOperation(t.chatId, ChatOperation.investing);
         await chats.setScheduleEnabled(t.chatId, enabled: true);
       }
       expect(chats.scheduleEnabledCount, 5);
       final sixth = await chats.createChat(title: 'Sixth');
+      await chats.setOperation(sixth.chatId, ChatOperation.investing);
       final blocked = await chats.setScheduleEnabled(
         sixth.chatId,
         enabled: true,
@@ -428,9 +545,11 @@ void main() {
       await chats.load();
       final a = await chats.createChat(title: 'Reset');
       final b = await chats.createChat(title: 'Keep');
+      await chats.setOperation(a.chatId, ChatOperation.investing);
+      await chats.setOperation(b.chatId, ChatOperation.investing);
       await chats.setScheduleEnabled(a.chatId, enabled: true);
       await chats.setScheduleEnabled(b.chatId, enabled: true);
-      await chats.setScheduleResetOnOpen(b.chatId, enabled: false);
+      await chats.setScheduleResetOnOpen(a.chatId, enabled: true);
       final old = DateTime.utc(2026, 1, 1);
       await chats.updateScheduleLastRunAt(a.chatId, old);
       await chats.updateScheduleLastRunAt(b.chatId, old);
@@ -566,9 +685,16 @@ void main() {
       dynamic h, {
       required List<String> focus,
       AgentScheduleInterval interval = AgentScheduleInterval.hour1,
+      ChatOperation operation = ChatOperation.investing,
+      String? operationRoleId,
     }) async {
       final thread = await h.chats.createChat(title: 'Sched chat');
       await h.chats.setFocusSymbols(thread.chatId, focus);
+      await h.chats.setOperation(
+        thread.chatId,
+        operation,
+        roleId: operationRoleId,
+      );
       await h.chats.setScheduleInterval(thread.chatId, interval);
       await h.chats.setScheduleEnabled(thread.chatId, enabled: true);
       return thread.chatId;
@@ -704,6 +830,7 @@ void main() {
     test('open reset prevents immediate overdue run', () async {
       final h = await harness();
       final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      await h.chats.setScheduleResetOnOpen(id, enabled: true);
       final old = DateTime.utc(2026, 1, 1);
       await h.chats.updateScheduleLastRunAt(id, old);
 
@@ -718,6 +845,119 @@ void main() {
         h.chats.threadFor(id).scheduleLastRunAt!.isAfter(old),
         isTrue,
       );
+
+      h.coord.dispose();
+    });
+
+    test('reopen keeps last run and fires when overdue', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      expect(h.chats.threadFor(id).scheduleResetOnOpen, isFalse);
+      final old = DateTime.utc(2026, 1, 1);
+      await h.chats.updateScheduleLastRunAt(id, old);
+
+      final now = DateTime.utc(2026, 7, 1, 10);
+      // Same path as coordinator resume when reset-on-open is off.
+      await h.chats.resetSchedulesOnAppOpen(now);
+      expect(h.chats.threadFor(id).scheduleLastRunAt, old);
+
+      h.coord.debugMarkResumed();
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 2);
+      expect(h.chats.threadFor(id).scheduleLastRunAt, now);
+
+      h.coord.dispose();
+    });
+
+    test('stamps without LLM when investing has no symbols', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(h, focus: const []);
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 9, 1, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 0);
+      expect(h.chats.threadFor(id).scheduleLastRunAt, now);
+      expect(h.activity.events, isEmpty);
+
+      h.coord.dispose();
+    });
+
+    test('opportunity search runs research only', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(
+        h,
+        focus: const ['AAPL'],
+        operation: ChatOperation.opportunitySearch,
+        operationRoleId: 'marketResearch',
+      );
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 9, 2, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 1);
+      expect(h.wakeMessages.single, contains('opportunity search'));
+      expect(h.wakeMessages.single, contains('Investigate AAPL.'));
+      expect(h.wakeMessages.single, isNot(contains('Trade check')));
+      expect(
+        h.activity.events
+            .where((e) => e.kind == AgentActivityKind.scheduledRun)
+            .single
+            .summary,
+        contains('opportunity search'),
+      );
+      expect(h.chats.threadFor(id).scheduleLastRunAt, now);
+
+      h.coord.dispose();
+    });
+
+    test('tutoring with no focus runs Markets refresher', () async {
+      final h = await harness();
+      final id = await enableScheduleChat(
+        h,
+        focus: const [],
+        operation: ChatOperation.tutoring,
+        operationRoleId: 'marketsLiteracy',
+      );
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 9, 3, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 1);
+      expect(h.wakeMessages.single, contains('Markets refresher'));
+      expect(
+        h.activity.events
+            .where((e) => e.kind == AgentActivityKind.scheduledRun)
+            .single
+            .summary,
+        contains('Markets refresher'),
+      );
+      expect(h.chats.threadFor(id).scheduleLastRunAt, now);
+
+      h.coord.dispose();
+    });
+
+    test('unschedulable operation stamps without LLM', () async {
+      final h = await harness();
+      final thread = await h.chats.createChat(title: 'Other op');
+      await h.chats.setFocusSymbols(thread.chatId, const ['AAPL']);
+      await h.chats.setOperation(thread.chatId, ChatOperation.other);
+      // Bypass enable gate by writing schedule on via copy path after enable
+      // attempt fails — use migrate-style: set investing, enable, then other.
+      await h.chats.setOperation(thread.chatId, ChatOperation.investing);
+      await h.chats.setScheduleEnabled(thread.chatId, enabled: true);
+      await h.chats.setOperation(thread.chatId, ChatOperation.other);
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 9, 4, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 0);
+      expect(h.chats.threadFor(thread.chatId).scheduleLastRunAt, now);
 
       h.coord.dispose();
     });

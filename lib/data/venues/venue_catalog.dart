@@ -49,6 +49,16 @@ class VenueCatalog {
         for (final r in registrations) r.id,
       ];
 
+  /// Schema for [venueId], or null when the venue is not registered.
+  VenueCredentialSchema? schemaFor(String venueId) {
+    final key = venueId.trim();
+    if (key.isEmpty) return null;
+    for (final r in registrations) {
+      if (r.id == key) return r.schema;
+    }
+    return null;
+  }
+
   /// Static ids for early bootstrap (before [build] runs).
   ///
   /// Keep in sync with the registrations constructed in [build].

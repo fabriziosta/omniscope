@@ -7,12 +7,15 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../core/app_copy.dart';
 import '../core/fade_page_route.dart';
 import '../data/market/market_data_client.dart';
+import '../data/market/models.dart';
+import '../data/market/quote_sort.dart';
 import '../data/settings/display_settings.dart';
 import '../features/asset_detail/asset_detail_screen.dart';
 import '../features/quotes/quotes_list_controller.dart';
 import 'app_empty_view.dart';
 import 'master_detail_shell.dart';
 import 'quote_list_tile.dart';
+import 'quote_sort_bar.dart';
 import 'quotes_async_body.dart';
 
 /// Shared Favorites content pane for Markets.
@@ -87,7 +90,7 @@ class FavoritesQuotesPane extends StatelessWidget {
   }
 }
 
-class _FavoritesQuotesPaneView extends StatelessWidget {
+class _FavoritesQuotesPaneView extends StatefulWidget {
   const _FavoritesQuotesPaneView({
     required this.title,
     required this.errorTitle,
@@ -116,99 +119,164 @@ class _FavoritesQuotesPaneView extends StatelessWidget {
   final VoidCallback? onClearAll;
   final String clearAllLabel;
 
-  void _openAsset(BuildContext context, String symbol) {
+  @override
+  State<_FavoritesQuotesPaneView> createState() =>
+      _FavoritesQuotesPaneViewState();
+}
+
+class _FavoritesQuotesPaneViewState extends State<_FavoritesQuotesPaneView> {
+  var _sortMode = QuoteSortMode.asListed;
+
+  void _openAsset(String symbol) {
     pushFadePage(context, AssetDetailScreen(symbol: symbol));
+  }
+
+  List<Quote> _orderedQuotes(List<Quote> quotes) {
+    final bySymbol = {for (final q in quotes) q.symbol: q};
+    final listed = [
+      for (final s in widget.symbols)
+        if (bySymbol.containsKey(s)) bySymbol[s]!,
+    ];
+    return sortQuotes(listed, _sortMode);
   }
 
   @override
   Widget build(BuildContext context) {
     final density = context.watch<DisplaySettings>().listDensity;
     final gap = density == ListDensity.compact ? 4.0 : 8.0;
-    final blocked = blockedMessage;
-    final showClear = onClearAll != null &&
+    final blocked = widget.blockedMessage;
+    final showClear = widget.onClearAll != null &&
         blocked == null &&
-        symbols.isNotEmpty;
+        widget.symbols.isNotEmpty;
+    final allowReorder = _sortMode == QuoteSortMode.asListed;
 
     return MasterDetailContentPane(
-      title: title,
-      subtitle: subtitle,
-      onOpenMenu: onOpenMenu,
+      title: widget.title,
+      subtitle: widget.subtitle,
+      onOpenMenu: widget.onOpenMenu,
       trailing: showClear
           ? ShadButton.outline(
               size: ShadButtonSize.sm,
               height: 44,
-              onPressed: onClearAll,
-              child: Text(clearAllLabel),
+              onPressed: widget.onClearAll,
+              child: Text(widget.clearAllLabel),
             )
           : null,
       body: blocked != null
           ? AppEmptyView(blocked)
-          : symbols.isEmpty
-              ? AppEmptyView(emptyMessage)
-              : QuotesAsyncBody(
-                  errorTitle: errorTitle,
-                  builder: (context, quotes) {
-                    if (quotes.isEmpty) {
-                      return const AppEmptyView(AppCopy.noQuotes);
-                    }
-                    final bySymbol = {for (final q in quotes) q.symbol: q};
-                    final ordered = [
-                      for (final s in symbols)
-                        if (bySymbol.containsKey(s)) bySymbol[s]!,
-                    ];
-                    return ReorderableListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      itemCount: ordered.length,
-                      onReorderItem: (oldIndex, newIndex) async {
-                        final next = await onReorder(oldIndex, newIndex);
-                        if (!context.mounted) return;
-                        context
-                            .read<QuotesListController>()
-                            .updateSymbols(next);
+          : widget.symbols.isEmpty
+              ? AppEmptyView(widget.emptyMessage)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    QuoteSortBar(
+                      value: _sortMode,
+                      onChanged: (mode) {
+                        if (mode == _sortMode) return;
+                        setState(() => _sortMode = mode);
                       },
-                      itemBuilder: (context, index) {
-                        final quote = ordered[index];
-                        return Padding(
-                          key: ValueKey(quote.symbol),
-                          padding: EdgeInsets.only(
-                            bottom: index < ordered.length - 1 ? gap : 0,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: QuoteListTile(
-                                  quote: quote,
-                                  density: density,
-                                  onTap: () =>
-                                      _openAsset(context, quote.symbol),
-                                  sourceLabel:
-                                      sourceLabelFor?.call(quote.symbol),
-                                  sourceIsAgent: sourceIsAgentFor?.call(
-                                        quote.symbol,
-                                      ) ??
-                                      false,
+                    ),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: ValueKey(_sortMode),
+                        child: QuotesAsyncBody(
+                          errorTitle: widget.errorTitle,
+                          builder: (context, quotes) {
+                            if (quotes.isEmpty) {
+                              return const AppEmptyView(AppCopy.noQuotes);
+                            }
+                            final ordered = _orderedQuotes(quotes);
+                            if (!allowReorder) {
+                              return ListView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                                itemCount: ordered.length,
+                                itemBuilder: (context, index) {
+                                  final quote = ordered[index];
+                                  return Padding(
+                                    key: ValueKey(
+                                      '${_sortMode.id}-${quote.symbol}',
+                                    ),
+                                    padding: EdgeInsets.only(
+                                      bottom: index < ordered.length - 1
+                                          ? gap
+                                          : 0,
+                                    ),
+                                    child: QuoteListTile(
+                                      quote: quote,
+                                      density: density,
+                                      onTap: () => _openAsset(quote.symbol),
+                                      sourceLabel: widget.sourceLabelFor
+                                          ?.call(quote.symbol),
+                                      sourceIsAgent: widget.sourceIsAgentFor
+                                              ?.call(quote.symbol) ??
+                                          false,
+                                    ),
+                                  );
+                                },
+                              );
+                            }
+                            return ReorderableListView.builder(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                              itemCount: ordered.length,
+                            onReorderItem: (oldIndex, newIndex) async {
+                              final next =
+                                  await widget.onReorder(oldIndex, newIndex);
+                              if (!context.mounted) return;
+                              context
+                                  .read<QuotesListController>()
+                                  .updateSymbols(next);
+                            },
+                            itemBuilder: (context, index) {
+                              final quote = ordered[index];
+                              return Padding(
+                                key: ValueKey(quote.symbol),
+                                padding: EdgeInsets.only(
+                                  bottom: index < ordered.length - 1
+                                      ? gap
+                                      : 0,
                                 ),
-                              ),
-                              ReorderableDragStartListener(
-                                index: index,
-                                child: SizedBox(
-                                  width: 44,
-                                  height: 44,
-                                  child: Icon(
-                                    LucideIcons.gripVertical,
-                                    size: 18,
-                                    color: ShadTheme.of(context)
-                                        .colorScheme
-                                        .mutedForeground,
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: QuoteListTile(
+                                        quote: quote,
+                                        density: density,
+                                        onTap: () =>
+                                            _openAsset(quote.symbol),
+                                        sourceLabel: widget.sourceLabelFor
+                                            ?.call(quote.symbol),
+                                        sourceIsAgent: widget
+                                                .sourceIsAgentFor
+                                                ?.call(quote.symbol) ??
+                                            false,
+                                      ),
+                                    ),
+                                    ReorderableDragStartListener(
+                                      index: index,
+                                      child: SizedBox(
+                                        width: 44,
+                                        height: 44,
+                                        child: Icon(
+                                          LucideIcons.gripVertical,
+                                          size: 18,
+                                          color: ShadTheme.of(context)
+                                              .colorScheme
+                                              .mutedForeground,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
+                              );
+                            },
+                          );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
     );
   }

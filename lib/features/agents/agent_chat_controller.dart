@@ -10,6 +10,7 @@ import '../../data/agents/agent_memory_repository.dart';
 import '../../data/agents/agent_role_prompts.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/chat_models.dart';
+import '../../data/agents/chat_operation.dart';
 import '../../data/agents/genkit/agent_peer_delegation.dart';
 import '../../data/agents/genkit/genkit_agent_runner.dart';
 import '../../data/agents/genkit/genkit_runtime_factory.dart';
@@ -208,7 +209,7 @@ class AgentChatController extends ChangeNotifier {
       _proposalActions.resolveTargetExchangeId(chatId: chatId);
 
   LiveVenueCapabilities? _clientForExchange(String exchangeId) {
-    if (exchangeId == PortfolioDescriptor.practiceId) return null;
+    if (PortfolioDescriptor.isPracticeId(exchangeId)) return null;
     final crypto = _cryptoRegistry.clientForId(exchangeId);
     if (crypto != null) {
       if (!_dataSources.isCryptoEnabled(exchangeId)) return null;
@@ -407,7 +408,7 @@ class AgentChatController extends ChangeNotifier {
       if (liveExplainId != null) {
         liveVenue = _clientForExchange(liveExplainId);
       } else if (stampedId != null &&
-          stampedId != PortfolioDescriptor.practiceId) {
+          !PortfolioDescriptor.isPracticeId(stampedId)) {
         liveVenue = _clientForExchange(stampedId);
       }
 
@@ -419,9 +420,21 @@ class AgentChatController extends ChangeNotifier {
       final memoryRepo = chatMemory ? _agentMemory : null;
       final turnMarket =
           agentMarketData ?? FreshMarketDataClient.forAgentTurn(_marketData);
+      final preferredPracticeId = () {
+        final pref = preferredPortfolioId()?.trim();
+        if (pref != null &&
+            pref.isNotEmpty &&
+            _portfolio.containsId(pref)) {
+          return pref;
+        }
+        return _portfolio.primaryId;
+      }();
       final toolDeps = OmniscopeAgentToolDeps(
         marketData: turnMarket,
-        practice: _portfolio.state,
+        practice: _portfolio.stateFor(preferredPracticeId),
+        practiceFor: (id) =>
+            _portfolio.containsId(id) ? _portfolio.stateFor(id) : null,
+        practiceDisplayNameFor: _portfolio.displayNameFor,
         liveVenue: liveVenue,
         symbolHint: hint,
         investInterestSymbols:
@@ -620,6 +633,24 @@ class AgentChatController extends ChangeNotifier {
       final selectedRoleIds = result.delegatedRoleIds.isNotEmpty
           ? result.delegatedRoleIds
           : const ['orchestrator'];
+
+      // Prefer observed handoffs; for Run/starter turns also fold in the
+      // requested specialty so Schedule keeps Investing / Opportunity /
+      // Tutoring even when the orchestrator answered without a delegate tool
+      // (or in tests with a stub runner).
+      final operationRoleHints = <String>[
+        ...selectedRoleIds,
+        if (activityRoleId != null && activityRoleId.trim().isNotEmpty)
+          activityRoleId.trim(),
+      ];
+      final operation =
+          ChatOperationX.fromDelegatedRoleIds(operationRoleHints);
+      final operationRoleId = ChatOperationX.primaryRoleId(operationRoleHints);
+      await _chats.setOperation(
+        chatId,
+        operation,
+        roleId: operationRoleId,
+      );
 
       final linkedProposalIds = <String>[
         for (final p in createdProposals) p.id,

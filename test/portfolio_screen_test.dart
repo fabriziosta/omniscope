@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omniscope/core/app_copy.dart';
 import 'package:omniscope/core/brand_colors.dart';
 import 'package:omniscope/core/shell_navigation.dart';
 import 'package:omniscope/data/crypto/crypto_com/crypto_com_exchange_client.dart';
@@ -8,6 +7,7 @@ import 'package:omniscope/data/crypto/crypto_exchange.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_client.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
 import 'package:omniscope/data/crypto/exchange_portfolio.dart';
+import 'package:omniscope/data/market/exchange_credentials.dart';
 import 'package:omniscope/data/market/market_data_client.dart';
 import 'package:omniscope/data/market/models.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
@@ -17,6 +17,7 @@ import 'package:omniscope/data/settings/display_settings.dart';
 import 'package:omniscope/data/settings/env_secrets_repository.dart';
 import 'package:omniscope/data/trading/broker_exchange_registry.dart';
 import 'package:omniscope/data/trading/order_models.dart';
+import 'package:omniscope/data/venues/venue_catalog.dart';
 import 'package:omniscope/features/portfolio/portfolio_screen.dart';
 import 'package:omniscope/widgets/master_detail_shell.dart';
 import 'package:provider/provider.dart';
@@ -128,6 +129,11 @@ Future<void> _pumpPortfolio(WidgetTester tester) async {
         Provider<BrokerExchangeRegistry>.value(
           value: BrokerExchangeRegistry.empty,
         ),
+        Provider<VenueCatalog>.value(
+          value: VenueCatalog.build(
+            credentialsFor: (_) => ExchangeCredentials.empty,
+          ),
+        ),
         ChangeNotifierProvider<PortfolioRepository>.value(value: portfolio),
         ChangeNotifierProvider<PortfolioSettingsRepository>.value(
           value: portfolioSettings,
@@ -190,20 +196,22 @@ void main() {
         .widget<MasterDetailMenuButton>(find.byType(MasterDetailMenuButton))
         .onPressed();
     await tester.pumpAndSettle();
-    expect(find.text(AppCopy.connectLivePortfolioTitle), findsNothing);
+    // Ready live venue — no Connect live CTA.
+    expect(find.text('Connect live'), findsNothing);
 
     await tester.tap(find.byType(MasterDetailMenuButton));
     await tester.pumpAndSettle();
     expect(find.text('Practice'), findsWidgets);
     expect(find.text('Paper'), findsOneWidget);
+    expect(find.text('New practice'), findsOneWidget);
     // Content title + nav tile while the drawer is open.
     expect(find.text('Crypto.com'), findsWidgets);
     expect(find.text('Live'), findsOneWidget);
 
     await tester.tap(
-      find.ancestor(
-        of: find.text('Practice'),
-        matching: find.byType(MasterDetailNavTile),
+      find.descendant(
+        of: find.byType(MasterDetailNavList),
+        matching: find.text('Practice'),
       ),
     );
     await tester.pumpAndSettle();
@@ -213,9 +221,9 @@ void main() {
     await tester.tap(find.byType(MasterDetailMenuButton));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.ancestor(
-        of: find.text('Crypto.com'),
-        matching: find.byType(MasterDetailNavTile),
+      find.descendant(
+        of: find.byType(MasterDetailNavList),
+        matching: find.text('Crypto.com'),
       ),
     );
     await tester.pumpAndSettle();

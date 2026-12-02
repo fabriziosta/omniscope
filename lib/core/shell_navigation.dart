@@ -42,6 +42,13 @@ class ShellNavigationController extends ChangeNotifier {
   String? _pendingSettingsSectionId;
   PendingAgentChatOpen? _pendingAgentChatOpen;
 
+  /// Chat currently shown in the Agents tab content pane (null if none / empty).
+  ///
+  /// Used by [HomeShell] reply attention: suppress alerts only while the user
+  /// is on Agents **and** viewing that chat. Stale values while on another
+  /// shell tab are ignored by the tab-index check.
+  String? _viewedAgentChatId;
+
   /// Nested tab stacks from [HomeShell]; used to clear pushed detail routes.
   List<GlobalKey<NavigatorState>> _tabNavigatorKeys = const [];
 
@@ -52,6 +59,18 @@ class ShellNavigationController extends ChangeNotifier {
   String? get pendingSettingsSectionId => _pendingSettingsSectionId;
 
   PendingAgentChatOpen? get pendingAgentChatOpen => _pendingAgentChatOpen;
+
+  /// See [_viewedAgentChatId].
+  String? get viewedAgentChatId => _viewedAgentChatId;
+
+  /// Updates the Agents content selection used for reply-alert gating.
+  void setViewedAgentChatId(String? chatId) {
+    final trimmed = chatId?.trim();
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (_viewedAgentChatId == next) return;
+    _viewedAgentChatId = next;
+    notifyListeners();
+  }
 
   /// Wire shell tab navigators so deep-links can dismiss asset-detail overlays.
   void bindTabNavigators(List<GlobalKey<NavigatorState>> keys) {

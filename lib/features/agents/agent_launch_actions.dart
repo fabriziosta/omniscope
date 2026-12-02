@@ -46,8 +46,18 @@ class AgentLaunchActions {
     );
 
     final sym = initialSymbol?.trim();
+    final tradeExecutor = context.read<TradeExecutor>();
+    final defaultPracticeId = tradeExecutor.tradableVenues
+        .where((v) => v.isPractice)
+        .map((v) => v.id)
+        .firstOrNull;
+    // Scope focus ownership to the launch exchange when set; otherwise the
+    // primary practice book (same default new chats get).
+    final focusPortfolio = initialExchangeId?.trim().isNotEmpty == true
+        ? initialExchangeId!.trim()
+        : (defaultPracticeId ?? '');
     final owner = (sym != null && sym.isNotEmpty)
-        ? chats.chatOwningFocusSymbol(sym)
+        ? chats.chatOwningFocusSymbol(sym, portfolioId: focusPortfolio)
         : null;
 
     String id;
@@ -68,7 +78,7 @@ class AgentLaunchActions {
         }
       }
     } else if (owner != null) {
-      // Focus symbols are exclusive: reuse the chat that already owns the asset.
+      // Same symbol + same portfolio: reuse the owning chat.
       id = owner.chatId;
       await chats.touchChat(id);
       if (owner.isHandsOff) {
@@ -91,11 +101,16 @@ class AgentLaunchActions {
         id = reusable.chatId;
         await chats.touchChat(id);
       } else {
-        id = (await chats.createChat(title: resolvedTitle)).chatId;
+        id = (await chats.createChat(
+          title: resolvedTitle,
+          autopilotExchangeId:
+              focusPortfolio.isEmpty ? null : focusPortfolio,
+        ))
+            .chatId;
       }
     }
 
-    // Pin only when the symbol is free; never steal from another chat.
+    // Pin only when the symbol is free for this portfolio; never steal.
     if (sym != null && sym.isNotEmpty && owner == null) {
       await chats.pinFocusSymbols(id, [sym]);
     }
@@ -222,9 +237,7 @@ class AgentLaunchActions {
 
   static String _portfolioLabel(BuildContext context, String? exchangeId) {
     final id = exchangeId?.trim();
-    if (id == null ||
-        id.isEmpty ||
-        id == PortfolioDescriptor.practiceId) {
+    if (id == null || id.isEmpty) {
       return 'Practice';
     }
     try {
@@ -232,6 +245,9 @@ class AgentLaunchActions {
       if (venue != null) return venue.displayName;
     } catch (_) {
       // Provider may be absent in isolated tests.
+    }
+    if (PortfolioDescriptor.isPracticeId(id)) {
+      return 'Practice';
     }
     try {
       final crypto = context.read<CryptoExchangeRegistry>().clientForId(id);

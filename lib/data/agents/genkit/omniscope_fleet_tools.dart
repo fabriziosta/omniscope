@@ -60,8 +60,10 @@ List<Tool<dynamic, dynamic>> defineOmniscopeFleetTools(
         'Call this whenever you name a concrete ticker in your reply — '
         'including ones already on Markets → Invest interest. Focus chips '
         'are not Invest interest; prose alone never adds a chip. '
-        'Each symbol may belong to only ONE chat device-wide — pinning a '
-        'symbol already owned by another chat is refused (no steal). '
+        'Each symbol may belong to only ONE chat per Autopilot portfolio — '
+        'pinning a symbol already owned by another chat with the same '
+        'portfolio target is refused (no steal). Different portfolios may '
+        'share a ticker. '
         'Only you can manage this list — the user has no pin/unpin UI. '
         'Applies immediately — no Confirm. Cap 12; oldest drop. '
         'Input: {"symbols":["AAPL","ETH_USD"]}.',

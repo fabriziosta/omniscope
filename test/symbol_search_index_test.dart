@@ -65,7 +65,12 @@ void main() {
 
       final portfolio = PortfolioRepository(store: store);
       await portfolio.load();
-      await portfolio.buy(symbol: 'HOLD1', shares: 1, price: 10);
+      await portfolio.buy(
+        portfolioId: portfolio.primaryId,
+        symbol: 'HOLD1',
+        shares: 1,
+        price: 10,
+      );
 
       final crypto = CryptoExchangeRegistry([_FakeCryptoClient()]);
       final entries = buildSymbolSearchEntries(

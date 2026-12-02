@@ -8,12 +8,14 @@ import '../../data/agents/agent_launch.dart';
 import '../../data/market/equity_data_source.dart';
 import '../../data/market/market_data_client.dart';
 import '../../data/market/models.dart';
+import '../../data/market/quote_sort.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/display_settings.dart';
 import '../../widgets/agent_launch_button.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/master_detail_shell.dart';
 import '../../widgets/quote_list_tile.dart';
+import '../../widgets/quote_sort_bar.dart';
 import '../../widgets/quotes_async_body.dart';
 import '../../widgets/quotes_load_more_bar.dart';
 import '../../widgets/quotes_paging_error_listener.dart';
@@ -69,6 +71,7 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
   DataSourceSettings? _dataSources;
   List<Quote>? _groupedQuotesSource;
   MarketKindGroup? _cachedGroup;
+  var _sortMode = QuoteSortMode.asListed;
 
   @override
   void didChangeDependencies() {
@@ -137,19 +140,32 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SymbolSearchBar(onSymbolSelected: _openAsset),
+                  QuoteSortBar(
+                    value: _sortMode,
+                    onChanged: (mode) {
+                      if (mode == _sortMode) return;
+                      setState(() => _sortMode = mode);
+                    },
+                  ),
                   Expanded(
-                    child: QuotesAsyncBody(
-                      errorTitle: 'Could not load $title',
-                      builder: (context, quotes) {
-                        final group = _groupForKind(quotes);
-                        if (group == null || group.exchanges.isEmpty) {
-                          return const AppEmptyView(AppCopy.noQuotes);
-                        }
-                        return _VirtualizedExchangeQuotes(
-                          group: group,
-                          onOpenAsset: _openAsset,
-                        );
-                      },
+                    // Key forces the quote body to remount when sort changes so
+                    // the list cannot keep a stale child order.
+                    child: KeyedSubtree(
+                      key: ValueKey(_sortMode),
+                      child: QuotesAsyncBody(
+                        errorTitle: 'Could not load $title',
+                        builder: (context, quotes) {
+                          final group = _groupForKind(quotes);
+                          if (group == null || group.exchanges.isEmpty) {
+                            return const AppEmptyView(AppCopy.noQuotes);
+                          }
+                          return _VirtualizedExchangeQuotes(
+                            group: sortMarketKindGroup(group, _sortMode),
+                            sortMode: _sortMode,
+                            onOpenAsset: _openAsset,
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ],
@@ -160,13 +176,19 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
 }
 
 /// Flat [ListView.builder] of exchange headers + quote rows (virtualized).
+///
+/// When [sortMode] is not [QuoteSortMode.asListed], exchange headers are
+/// omitted — the list is a single globally sorted run.
 class _VirtualizedExchangeQuotes extends StatelessWidget {
   const _VirtualizedExchangeQuotes({
+    super.key,
     required this.group,
+    required this.sortMode,
     required this.onOpenAsset,
   });
 
   final MarketKindGroup group;
+  final QuoteSortMode sortMode;
   final ValueChanged<String> onOpenAsset;
 
   @override
@@ -175,15 +197,19 @@ class _VirtualizedExchangeQuotes extends StatelessWidget {
       (d) => d.listDensity,
     );
     final gap = density == ListDensity.compact ? 4.0 : 8.0;
+    final showExchangeHeaders = sortMode == QuoteSortMode.asListed;
     final entries = <_ListEntry>[];
     for (final exchangeGroup in group.exchanges) {
-      entries.add(_ListEntry.header(exchangeGroup.exchange));
+      if (showExchangeHeaders && exchangeGroup.exchange.isNotEmpty) {
+        entries.add(_ListEntry.header(exchangeGroup.exchange));
+      }
       for (final quote in exchangeGroup.quotes) {
         entries.add(_ListEntry.quote(quote));
       }
     }
 
     return ListView.builder(
+      key: PageStorageKey<String>('markets-quotes-${sortMode.id}'),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       itemCount: entries.length + 1,
       itemBuilder: (context, index) {
@@ -203,7 +229,7 @@ class _VirtualizedExchangeQuotes extends StatelessWidget {
         return Padding(
           padding: EdgeInsets.only(bottom: gap),
           child: QuoteListTile(
-            key: ValueKey(entry.quote!.symbol),
+            key: ValueKey('${sortMode.id}-${entry.quote!.symbol}'),
             quote: entry.quote!,
             density: density,
             onTap: () => onOpenAsset(entry.quote!.symbol),

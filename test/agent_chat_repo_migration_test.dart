@@ -321,12 +321,22 @@ void main() {
     expect(repo.threadFor(created.chatId).focusSymbols, ['MSFT']);
   });
 
-  test('focusSymbols exclusive across chats; heal on load', () async {
+  test('focusSymbols exclusive per portfolio; heal on load', () async {
     final store = await memoryConfig();
     final repo = AgentChatRepository(store: store);
     await repo.load();
-    final a = await repo.createChat(title: 'Owner');
-    final b = await repo.createChat(title: 'Other');
+    final a = await repo.createChat(
+      title: 'Owner',
+      autopilotExchangeId: 'practice',
+    );
+    final b = await repo.createChat(
+      title: 'Other',
+      autopilotExchangeId: 'practice',
+    );
+    final c = await repo.createChat(
+      title: 'Other book',
+      autopilotExchangeId: 'practice_alt',
+    );
 
     final first = await repo.pinFocusSymbols(a.chatId, ['AAPL', 'MSFT']);
     expect(first.focusSymbols, ['AAPL', 'MSFT']);
@@ -337,8 +347,19 @@ void main() {
     expect(conflict.hasConflicts, isTrue);
     expect(conflict.conflicts.single.symbol, 'AAPL');
     expect(conflict.conflicts.single.ownerChatId, a.chatId);
-    expect(repo.chatOwningFocusSymbol('AAPL')!.chatId, a.chatId);
-    expect(repo.chatOwningFocusSymbol('ETH_USD')!.chatId, b.chatId);
+    expect(
+      repo.chatOwningFocusSymbol('AAPL', portfolioId: 'practice')!.chatId,
+      a.chatId,
+    );
+    expect(
+      repo.chatOwningFocusSymbol('ETH_USD', portfolioId: 'practice')!.chatId,
+      b.chatId,
+    );
+
+    // Same ticker is allowed when Autopilot portfolios differ.
+    final otherBook = await repo.pinFocusSymbols(c.chatId, ['AAPL']);
+    expect(otherBook.focusSymbols, ['AAPL']);
+    expect(otherBook.hasConflicts, isFalse);
 
     final setConflict = await repo.setFocusSymbols(b.chatId, ['MSFT', 'KO']);
     expect(setConflict.focusSymbols, ['KO']);
@@ -383,6 +404,34 @@ void main() {
     expect(healed.threadFor('c_1_early').focusSymbols, ['DUP']);
     expect(healed.threadFor('c_2_late').focusSymbols, ['SOLO']);
     expect(healed.chatOwningFocusSymbol('DUP')!.chatId, 'c_1_early');
+  });
+
+  test('deleteChatsForPortfolio removes only chats targeting that portfolio',
+      () async {
+    final store = await memoryConfig();
+    final repo = AgentChatRepository(store: store);
+    await repo.load();
+    final keep = await repo.createChat(
+      title: 'Keep',
+      autopilotExchangeId: 'practice',
+    );
+    final goneA = await repo.createChat(
+      title: 'Gone A',
+      autopilotExchangeId: 'practice_alt',
+    );
+    final goneB = await repo.createChat(
+      title: 'Gone B',
+      autopilotExchangeId: 'practice_alt',
+    );
+    expect(repo.chatCountForPortfolio('practice_alt'), 2);
+    expect(repo.chatCountForPortfolio('practice'), 1);
+
+    final removed = await repo.deleteChatsForPortfolio('practice_alt');
+    expect(removed, [goneA.chatId, goneB.chatId]);
+    expect(repo.state.byId(goneA.chatId), isNull);
+    expect(repo.state.byId(goneB.chatId), isNull);
+    expect(repo.state.byId(keep.chatId), isNotNull);
+    expect(repo.chatCountForPortfolio('practice_alt'), 0);
   });
 
   test('thread JSON always persists mandate; missing key uses defaults', () {

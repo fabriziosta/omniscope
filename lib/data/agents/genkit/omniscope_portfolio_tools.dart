@@ -16,15 +16,27 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
   final getPracticePortfolio = ai.defineTool(
     name: 'getPracticePortfolio',
     description:
-        'Read the user Practice (paper) cash and holdings. Optional '
-        'input: {"symbol":"AAPL"} to focus a holding.',
+        'Read a named portfolio book\'s cash and holdings. Optional '
+        'input: {"symbol":"AAPL"} and/or {"portfolioId":"practice"}. '
+        'Defaults to this chat\'s Autopilot portfolio when it is a Practice '
+        'book, else the primary Practice book.',
     inputSchema: inputSchema,
     fn: (input, _) async {
-      final state = deps.practice;
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final requested = (map['portfolioId'] as String?)?.trim();
+      final preferred = deps.preferredPortfolioId?.trim();
+      final portfolioId = (requested != null && requested.isNotEmpty)
+          ? requested
+          : (preferred != null &&
+                  preferred.isNotEmpty &&
+                  deps.practiceFor?.call(preferred) != null
+              ? preferred
+              : 'practice');
+      final state = deps.practiceFor?.call(portfolioId) ??
+          (portfolioId == 'practice' ? deps.practice : null);
       if (state == null) {
         return .response('Practice portfolio is not available.');
       }
-      final map = OmniscopeAgentToolHelpers.asMap(input);
       final hint = (map['symbol'] as String?)?.trim().toUpperCase() ??
           deps.symbolHint;
       Map<String, double>? lastPrices;
@@ -39,8 +51,12 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
           lastPrices = {for (final q in quotes) q.symbol: q.price};
         } catch (_) {}
       }
+      final displayName =
+          deps.practiceDisplayNameFor?.call(portfolioId) ?? 'Practice';
       final text = builder.buildPracticePortfolioContext(
         state: state,
+        portfolioId: portfolioId,
+        displayName: displayName,
         symbolHint: hint,
         listAllHoldings: true,
         lastPrices: lastPrices,

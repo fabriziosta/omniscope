@@ -6,13 +6,14 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../data/agents/agent_chat_repository.dart';
 import '../data/agents/chat_schedule.dart';
+import '../data/settings/favorites_repository.dart';
 import '../features/agents/agent_schedule_coordinator.dart';
 import 'app_tooltip.dart';
 
-/// Schedule status chip for a chat with Schedule on (header + list row).
+/// Schedule on/off chip for Agents sidebar rows (not the chat title).
 ///
-/// Shows `every 1h · Next in 12m` (or Due now / Running…). Hidden when
-/// Schedule is off for [chatId].
+/// Shows **Schedule: on** / **Schedule: off**. When on, tooltip includes the
+/// next-run / cadence detail (`every 1h · Next in 12m`).
 class ScheduleStatusPill extends StatefulWidget {
   const ScheduleStatusPill({
     super.key,
@@ -47,27 +48,29 @@ class _ScheduleStatusPillState extends State<ScheduleStatusPill> {
     final thread = context.select(
       (AgentChatRepository r) => r.threadFor(widget.chatId),
     );
-    if (!thread.scheduleEnabled) {
-      return const SizedBox.shrink();
+    final enabled = thread.scheduleEnabled;
+    if (!enabled) {
+      return const ShadBadge.secondary(child: Text('Schedule: off'));
     }
 
     final running = context.select<AgentScheduleCoordinator, bool>(
       (c) => c.isInFlightFor(widget.chatId),
     );
+    final investInterest = context.select<FavoritesRepository, List<String>>(
+      (f) => f.investInterestSymbols,
+    );
     final now = DateTime.now().toUtc();
-    final label = ChatSchedule.pillLabel(thread, now, running: running);
+    final detail = ChatSchedule.pillLabel(thread, now, running: running);
     final tooltip = ChatSchedule.tradeCheckTooltip(
       thread,
       now,
       running: running,
+      investInterest: investInterest,
     );
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: AppTooltip(
-        message: tooltip,
-        child: ShadBadge.secondary(child: Text(label)),
-      ),
+    return AppTooltip(
+      message: '$detail\n$tooltip',
+      child: const ShadBadge(child: Text('Schedule: on')),
     );
   }
 }

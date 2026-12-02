@@ -4,31 +4,31 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/portfolio/portfolio_diversification_settings.dart';
 import '../../data/portfolio/portfolio_settings_repository.dart';
-import '../../widgets/app_toast.dart';
-import 'settings_option_tiles.dart';
 
-/// Numeric diversification caps editor for one portfolio id.
-class PortfolioDiversificationEditor extends StatefulWidget {
-  const PortfolioDiversificationEditor({
+/// Numeric diversification caps fields for one portfolio id.
+///
+/// Call [readSettings] / validate from a parent Save button (dialog), or use
+/// [save] to persist immediately.
+class PortfolioDiversificationFields extends StatefulWidget {
+  const PortfolioDiversificationFields({
     super.key,
     required this.portfolioId,
-    this.subsectionKey,
+    this.showDescription = true,
   });
 
   final String portfolioId;
-  final Key? subsectionKey;
+  final bool showDescription;
 
   @override
-  State<PortfolioDiversificationEditor> createState() =>
-      _PortfolioDiversificationEditorState();
+  State<PortfolioDiversificationFields> createState() =>
+      PortfolioDiversificationFieldsState();
 }
 
-class _PortfolioDiversificationEditorState
-    extends State<PortfolioDiversificationEditor> {
+class PortfolioDiversificationFieldsState
+    extends State<PortfolioDiversificationFields> {
   late final TextEditingController _maxPos;
   late final TextEditingController _minCash;
   late final TextEditingController _maxHoldings;
-  var _saving = false;
 
   @override
   void initState() {
@@ -36,8 +36,10 @@ class _PortfolioDiversificationEditorState
     final settings = context
         .read<PortfolioSettingsRepository>()
         .settingsFor(widget.portfolioId);
-    _maxPos = TextEditingController(text: _numText(settings.maxSinglePositionWeightPct));
-    _minCash = TextEditingController(text: _numText(settings.minCashWeightPct));
+    _maxPos =
+        TextEditingController(text: _numText(settings.maxSinglePositionWeightPct));
+    _minCash =
+        TextEditingController(text: _numText(settings.minCashWeightPct));
     _maxHoldings =
         TextEditingController(text: settings.maxHoldingsCount.toString());
   }
@@ -55,7 +57,8 @@ class _PortfolioDiversificationEditorState
     return value.toStringAsFixed(1);
   }
 
-  Future<void> _save() async {
+  /// Parses fields. Returns null when invalid (and optionally toasts via caller).
+  PortfolioDiversificationSettings? tryParse() {
     final maxPos = double.tryParse(_maxPos.text.trim().replaceAll(',', ''));
     final minCash = double.tryParse(_minCash.text.trim().replaceAll(',', ''));
     final maxHoldings = int.tryParse(_maxHoldings.text.trim());
@@ -67,31 +70,23 @@ class _PortfolioDiversificationEditorState
         minCash < 0 ||
         minCash > 100 ||
         maxHoldings < 1) {
-      showAppToast(
-        context,
-        description:
-            'Enter max position and min cash as 0–100, and holdings as a '
-            'positive whole number.',
-        destructive: true,
-      );
-      return;
+      return null;
     }
-    setState(() => _saving = true);
+    return PortfolioDiversificationSettings(
+      maxSinglePositionWeightPct: maxPos,
+      minCashWeightPct: minCash,
+      maxHoldingsCount: maxHoldings,
+    );
+  }
+
+  Future<bool> save() async {
+    final parsed = tryParse();
+    if (parsed == null) return false;
     await context.read<PortfolioSettingsRepository>().update(
           widget.portfolioId,
-          PortfolioDiversificationSettings(
-            maxSinglePositionWeightPct: maxPos,
-            minCashWeightPct: minCash,
-            maxHoldingsCount: maxHoldings,
-          ),
+          parsed,
         );
-    if (!mounted) return;
-    setState(() => _saving = false);
-    showAppToast(
-      context,
-      title: 'Diversification saved',
-      description: 'Agents and Autopilot will use these caps for this portfolio.',
-    );
+    return true;
   }
 
   @override
@@ -100,13 +95,18 @@ class _PortfolioDiversificationEditorState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsSubsectionLabel(
+        Text(
           'Diversification',
-          key: widget.subsectionKey,
-          description:
-              'Agents and Autopilot use these caps when buying or selling. '
-              'Manual Confirm warns if a trade would break them.',
+          style: theme.textTheme.small.copyWith(fontWeight: FontWeight.w600),
         ),
+        if (widget.showDescription) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Agents and Autopilot use these caps when buying or selling. '
+            'Manual Confirm warns if a trade would break them.',
+            style: theme.textTheme.muted,
+          ),
+        ],
         const SizedBox(height: 10),
         Text('Max single position (%)', style: theme.textTheme.small),
         const SizedBox(height: 6),
@@ -130,14 +130,6 @@ class _PortfolioDiversificationEditorState
           controller: _maxHoldings,
           keyboardType: TextInputType.number,
           placeholder: const Text('15'),
-        ),
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ShadButton(
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Saving…' : 'Save diversification'),
-          ),
         ),
       ],
     );

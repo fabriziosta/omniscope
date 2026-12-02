@@ -36,12 +36,11 @@ import '../../widgets/app_dialog.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/app_tooltip.dart';
 import '../../widgets/portfolio_picker_dialog.dart';
-import '../../widgets/schedule_status_pill.dart';
 import '../../widgets/subscreen_app_bar.dart';
 import 'agent_chat_bubble.dart';
 import 'agent_chat_controller.dart';
-import 'agent_focus_symbol_chips.dart';
 import 'agent_schedule_coordinator.dart';
 import 'agent_starter_chips.dart';
 import 'agent_chat_options_menu.dart';
@@ -313,6 +312,46 @@ class _AgentChatViewState extends State<_AgentChatView> {
     });
   }
 
+  void _scrollChatToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// Jump to the true end of the transcript.
+  ///
+  /// [ListView.builder] only lays out nearby rows, so [maxScrollExtent] grows
+  /// as we approach the bottom (and markdown / proposal cards can still
+  /// expand). Animate once, then keep pinning until the extent settles.
+  void _scrollChatToBottom() {
+    if (!_scrollController.hasClients) return;
+    unawaited(_scrollChatToBottomSettled());
+  }
+
+  Future<void> _scrollChatToBottomSettled() async {
+    if (!mounted || !_scrollController.hasClients) return;
+    var max = _scrollController.position.maxScrollExtent;
+    await _scrollController.animateTo(
+      max,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+    for (var i = 0; i < 16; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final next = position.maxScrollExtent;
+      final atEnd = (next - position.pixels).abs() < 1;
+      final stable = (next - max).abs() < 1;
+      if (atEnd && stable) return;
+      max = next;
+      _scrollController.jumpTo(next);
+    }
+  }
+
   Future<void> _handleSendResult(AgentChatSendResult result) async {
     _scrollToLatest(force: true);
     if (!mounted) return;
@@ -527,6 +566,8 @@ class _AgentChatViewState extends State<_AgentChatView> {
               chatId: widget.chatId,
               onOpenMenu: widget.onOpenMenu,
               onDeleted: widget.onDeleted,
+              onScrollToTop: _scrollChatToTop,
+              onScrollToBottom: _scrollChatToBottom,
             ),
             _AgentChatStatusHint(chatId: widget.chatId),
             _AgentChatPnlStrip(chatId: widget.chatId),
@@ -562,17 +603,23 @@ class _AgentChatAppBar extends StatelessWidget {
     required this.chatId,
     this.onOpenMenu,
     this.onDeleted,
+    this.onScrollToTop,
+    this.onScrollToBottom,
   });
 
   final String chatId;
   final VoidCallback? onOpenMenu;
   final VoidCallback? onDeleted;
+  final VoidCallback? onScrollToTop;
+  final VoidCallback? onScrollToBottom;
 
   @override
   Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
     final thread = context.select<AgentChatRepository, AgentChatThread>(
       (r) => r.threadFor(chatId),
     );
+    final hasMessages = thread.messages.isNotEmpty;
     return SubscreenAppBar(
       title: thread.title,
       showBack: false,
@@ -581,7 +628,40 @@ class _AgentChatAppBar extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ScheduleStatusPill(chatId: chatId),
+          if (hasMessages &&
+              onScrollToTop != null &&
+              onScrollToBottom != null) ...[
+            AppTooltip(
+              message: 'Jump to top',
+              wrapDetector: true,
+              child: ShadButton.ghost(
+                width: 44,
+                height: 44,
+                padding: EdgeInsets.zero,
+                onPressed: onScrollToTop,
+                child: Icon(
+                  LucideIcons.chevronsUp,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            AppTooltip(
+              message: 'Jump to bottom',
+              wrapDetector: true,
+              child: ShadButton.ghost(
+                width: 44,
+                height: 44,
+                padding: EdgeInsets.zero,
+                onPressed: onScrollToBottom,
+                child: Icon(
+                  LucideIcons.chevronsDown,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+          ],
           AgentChatOptionsMenu(
             thread: thread,
             onDeleted: onDeleted,
@@ -632,12 +712,16 @@ class _AgentChatStatusHintState extends State<_AgentChatStatusHint> {
             (c) => c.isInFlightFor(widget.chatId),
           )
         : false;
+    final investInterest = context.select<FavoritesRepository, List<String>>(
+      (f) => f.investInterestSymbols,
+    );
     final now = DateTime.now().toUtc();
     final tradeCheckLine = thread.scheduleEnabled
         ? ChatSchedule.tradeCheckStatusLine(
             thread,
             now,
             running: running,
+            investInterest: investInterest,
           )
         : null;
 
@@ -873,7 +957,6 @@ class _AgentChatComposer extends StatelessWidget {
     final thread = context.select<AgentChatRepository, AgentChatThread>(
       (r) => r.threadFor(chatId),
     );
-    final focusSymbols = thread.focusSymbols;
     final handsOff = thread.isHandsOff;
 
     return Column(
@@ -885,7 +968,6 @@ class _AgentChatComposer extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: AppProgress(),
           ),
-        if (focusSymbols.isNotEmpty) FocusSymbolChips(symbols: focusSymbols),
         if (handsOff)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

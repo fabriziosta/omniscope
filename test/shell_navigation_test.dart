@@ -34,6 +34,19 @@ void main() {
       expect(nav.tabIndex, ShellNavigationController.homeTabIndex);
     });
 
+    test('setViewedAgentChatId tracks Agents content selection', () {
+      final nav = ShellNavigationController();
+      expect(nav.viewedAgentChatId, isNull);
+      nav.setViewedAgentChatId('c1');
+      expect(nav.viewedAgentChatId, 'c1');
+      nav.setViewedAgentChatId('  ');
+      expect(nav.viewedAgentChatId, isNull);
+      var notified = 0;
+      nav.addListener(() => notified++);
+      nav.setViewedAgentChatId(null);
+      expect(notified, 0);
+    });
+
     test('deep-links switch tabs and queue pending payloads', () {
       final nav = ShellNavigationController();
       nav.goToAgents();

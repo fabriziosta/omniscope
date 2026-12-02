@@ -10,7 +10,6 @@ import 'appearance_section.dart';
 import 'connections_section.dart';
 import 'data_privacy_section.dart';
 import 'data_sources_section.dart';
-import 'portfolios_section.dart';
 import 'settings_nav.dart';
 
 export 'settings_nav.dart' show SettingsNavSection, SettingsNavSubsection;
@@ -169,10 +168,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       SettingsNavSection.dataSources => DataSourcesSectionBody(
           subsectionKeys: keys,
-        ),
-      SettingsNavSection.portfolios => PortfoliosSectionBody(
-          subsectionKeys: keys,
-          onOpenDataSources: () => _select(SettingsNavSection.dataSources),
         ),
       SettingsNavSection.agents => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

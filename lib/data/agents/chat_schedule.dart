@@ -1,5 +1,6 @@
 import 'agent_app_settings.dart';
 import 'chat_models.dart';
+import 'chat_operation.dart';
 import 'models.dart';
 
 /// Due / ETA helpers for a chat's own Schedule cadence.
@@ -62,30 +63,54 @@ abstract final class ChatSchedule {
     return AgentAppSettings.formatScheduleNextRunLocal(next, now: now);
   }
 
-  /// Plain chat status line: exact next trade check.
+  /// True when a due tick would skip LLM work (bad op or no symbols).
+  static bool wouldIdle(
+    AgentChatThread thread,
+    List<String> investInterest,
+  ) {
+    if (!thread.operation.isSchedulable) return true;
+    if (thread.operation == ChatOperation.tutoring) return false;
+    return symbolsForRun(thread, investInterest).isEmpty;
+  }
+
+  /// Plain chat status line for the next scheduled batch.
   static String? tradeCheckStatusLine(
     AgentChatThread thread,
     DateTime now, {
     required bool running,
+    List<String> investInterest = const [],
   }) {
     if (!thread.scheduleEnabled) return null;
+    final noun = thread.operation.scheduleNoun;
     final autopilotSuffix = thread.autopilotEnabled
         ? ' Autopilot may submit risk-approved fills without Confirm.'
         : ' Confirm still required for fills.';
+
+    if (!thread.operation.isSchedulable) {
+      return 'Schedule is on but idle — nothing to run for this operation. '
+          'Chat so the agent sets Investing, Opportunity search, or Tutoring.';
+    }
+    if (wouldIdle(thread, investInterest)) {
+      return 'Schedule is on but idle — nothing to run. '
+          'Pin focus symbols or add Markets → Invest interest.';
+    }
+
     if (running) {
-      return 'Trade check running now (research then buy/sell suggestions).'
+      return '${_capitalize(noun)} running now'
+          '${_runningDetail(thread.operation)}.'
           '$autopilotSuffix';
     }
     final until = timeUntilNext(thread, now);
     if (until == null) return null;
     if (until <= Duration.zero) {
-      return 'Trade check due now — will run while Omniscope stays open.'
+      return '${_capitalize(noun)} due now — will run while Omniscope stays open.'
           '$autopilotSuffix';
     }
     final relative = _relativeShort(until);
     final local = nextRunLocalLabel(thread, now);
     final when = local == null ? relative : '$relative · $local';
-    return 'Next trade check $when (research then buy/sell).$autopilotSuffix';
+    return 'Next $noun $when${_idleDetail(thread.operation)}.'
+        '$autopilotSuffix';
   }
 
   /// Tooltip for the schedule pill.
@@ -93,26 +118,37 @@ abstract final class ChatSchedule {
     AgentChatThread thread,
     DateTime now, {
     required bool running,
+    List<String> investInterest = const [],
   }) {
     final resetNote = thread.scheduleResetOnOpen
         ? ' · Restarts countdown when the app reopens'
         : '';
+    final noun = thread.operation.scheduleNoun;
+
+    if (!thread.operation.isSchedulable) {
+      return 'Idle — nothing to run for this operation$resetNote';
+    }
+    if (wouldIdle(thread, investInterest)) {
+      return 'Idle — no focus symbols or Invest interest$resetNote';
+    }
+
     if (running) {
-      return 'Trade check running now (research then buy/sell suggestions)'
+      return '${_capitalize(noun)} running now'
+          '${_runningDetail(thread.operation)}'
           '$resetNote';
     }
     final until = timeUntilNext(thread, now);
     if (until == null) {
-      return 'Next trade check$resetNote';
+      return 'Next $noun$resetNote';
     }
     if (until <= Duration.zero) {
-      return 'Trade check due now — will run while Omniscope stays open'
+      return '${_capitalize(noun)} due now — will run while Omniscope stays open'
           '$resetNote';
     }
     final eta = etaLabel(thread, now) ?? 'Next in ${_relativeShort(until)}';
     final local = nextRunLocalLabel(thread, now);
-    if (local == null) return 'Next trade check · $eta$resetNote';
-    return 'Next trade check · $eta · $local$resetNote';
+    if (local == null) return 'Next $noun · $eta$resetNote';
+    return 'Next $noun · $eta · $local$resetNote';
   }
 
   /// Symbols for a scheduled batch: focus chips, else Markets Invest interest.
@@ -123,6 +159,25 @@ abstract final class ChatSchedule {
     final focus = thread.focusSymbols;
     if (focus.isNotEmpty) return List<String>.from(focus);
     return List<String>.from(investInterest);
+  }
+
+  static String _runningDetail(ChatOperation operation) => switch (operation) {
+        ChatOperation.investing => ' (research then buy/sell suggestions)',
+        ChatOperation.opportunitySearch => ' (market research)',
+        ChatOperation.tutoring => ' (tutor refresher)',
+        ChatOperation.unset || ChatOperation.other => '',
+      };
+
+  static String _idleDetail(ChatOperation operation) => switch (operation) {
+        ChatOperation.investing => ' (research then buy/sell)',
+        ChatOperation.opportunitySearch => ' (market research)',
+        ChatOperation.tutoring => ' (tutor)',
+        ChatOperation.unset || ChatOperation.other => '',
+      };
+
+  static String _capitalize(String s) {
+    if (s.isEmpty) return s;
+    return '${s[0].toUpperCase()}${s.substring(1)}';
   }
 
   static String _relativeShort(Duration until) {

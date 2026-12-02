@@ -140,20 +140,21 @@ class MarketContextBuilder {
     return buf.toString().trimRight();
   }
 
-  /// Practice (simulated paper) cash / holdings for allocation / trading.
+  /// Portfolio cash / holdings for allocation / trading.
   ///
   /// When [listAllHoldings] is true, list the full book (up to 24) and optionally
   /// include mark-to-market weights from [lastPrices].
   String? buildPracticePortfolioContext({
     required PortfolioState state,
+    String portfolioId = PortfolioDescriptor.practiceId,
+    String displayName = 'Practice',
     String? symbolHint,
     bool listAllHoldings = false,
     Map<String, double>? lastPrices,
   }) {
     final buf = StringBuffer(
-      'Practice portfolio context '
-      '(id=${PortfolioDescriptor.practiceId}; simulated paper cash — user must '
-      'Confirm in app):\n',
+      'Portfolio context '
+      '(id=$portfolioId; name=$displayName — user must Confirm in app):\n',
     );
     buf.writeln('- Cash: ${formatMoney(state.cash)}');
     final hint = symbolHint?.trim().toUpperCase();
@@ -253,9 +254,9 @@ class MarketContextBuilder {
     }
 
     final buf = StringBuffer(
-      'Live exchange context for ${snapshot.exchangeName} '
-      '(id=${snapshot.exchangeId}; may be real funds — Portfolio Live UI is '
-      'read-only; user must Confirm in app before any order):\n',
+      'Portfolio context for ${snapshot.exchangeName} '
+      '(id=${snapshot.exchangeId}; Portfolio Live UI is read-only; user must '
+      'Confirm in app before any order):\n',
     );
     if (snapshot.totalValue != null) {
       buf.writeln(

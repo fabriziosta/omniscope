@@ -76,7 +76,21 @@ class PortfolioScreenController extends ChangeNotifier {
         registry: _cryptoRegistry,
         brokerRegistry: _brokerRegistry,
         dataSources: _dataSources,
+        practiceBooks: _portfolio.books,
+        nicknames: const {},
       );
+
+  /// Symbols across every practice book (for quote refresh).
+  List<String> get allPracticeSymbols {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final book in _portfolio.books) {
+      for (final h in book.state.holdings) {
+        if (seen.add(h.symbol)) out.add(h.symbol);
+      }
+    }
+    return out;
+  }
 
   bool get hasLive => liveClients.isNotEmpty;
 
@@ -145,9 +159,7 @@ class PortfolioScreenController extends ChangeNotifier {
 
   Future<void> refreshQuotes() async {
     final gen = ++_quotesGen;
-    final symbols = _portfolio.state.holdings
-        .map((h) => h.symbol)
-        .toList(growable: false);
+    final symbols = allPracticeSymbols;
     if (symbols.isEmpty) {
       if (gen != _quotesGen) return;
       _quotes = const {};

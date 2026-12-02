@@ -14,7 +14,12 @@ void main() {
     final store = await memoryConfig();
     final portfolio = PortfolioRepository(store: store);
     await portfolio.load();
-    await portfolio.buy(symbol: 'AAPL', shares: 2, price: 100);
+    await portfolio.buy(
+      portfolioId: portfolio.primaryId,
+      symbol: 'AAPL',
+      shares: 2,
+      price: 100,
+    );
 
     final controller = PortfolioScreenController(
       marketData: FakeMarketDataClient(basePrice: 200),

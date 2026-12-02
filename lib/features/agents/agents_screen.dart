@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -10,14 +12,18 @@ import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/llm_model_router.dart';
 import '../../data/agents/llm_runtime_settings.dart';
 import '../../data/agents/trade_proposal_repository.dart';
+import '../../data/notifications/app_notification_repository.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_text.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
+import '../../data/trading/trade_executor.dart';
 import '../../widgets/autopilot_status_pill.dart';
 import '../../widgets/memory_status_pill.dart';
 import '../../widgets/master_detail_shell.dart';
+import '../../widgets/operation_status_pill.dart';
+import '../../widgets/portfolio_status_pill.dart';
 import '../../widgets/schedule_status_pill.dart';
 import 'agent_chat_options_menu.dart';
 import 'agent_chat_screen.dart';
@@ -77,6 +83,39 @@ class _AgentsScreenState extends State<AgentsScreen> {
 
   void _onShellNavChanged() {
     _handleAgentsTabFocus();
+    _syncViewedAgentChat();
+  }
+
+  /// Publishes the open chat id for HomeShell reply-alert gating, and clears
+  /// unread reply alerts when that chat is visible on the Agents tab.
+  void _syncViewedAgentChat({String? selectedChatId}) {
+    if (!mounted) return;
+    final shellNav = _shellNav;
+    if (shellNav == null) return;
+
+    final chats = context.read<AgentChatRepository>();
+    final threads = chats.threads;
+    final resolved = selectedChatId ??
+        () {
+          if (_selectedChatId != null &&
+              threads.any((t) => t.chatId == _selectedChatId)) {
+            return _selectedChatId;
+          }
+          return threads.isEmpty ? null : threads.first.chatId;
+        }();
+
+    final onAgents =
+        shellNav.tabIndex == ShellNavigationController.agentsTabIndex;
+    final viewed = onAgents ? resolved : null;
+    shellNav.setViewedAgentChatId(viewed);
+
+    if (onAgents && viewed != null) {
+      unawaited(
+        context.read<AppNotificationRepository>().markAgentChatRepliesRead(
+              viewed,
+            ),
+      );
+    }
   }
 
   /// Deep-link open first; otherwise seed an empty chat when the tab is empty.
@@ -108,7 +147,9 @@ class _AgentsScreenState extends State<AgentsScreen> {
 
     _creatingDefaultChat = true;
     try {
-      final thread = await chats.createChat();
+      final thread = await chats.createChat(
+        autopilotExchangeId: _defaultPracticePortfolioId(context),
+      );
       if (!mounted) return;
       setState(() {
         _clearLaunchParams();
@@ -128,6 +169,19 @@ class _AgentsScreenState extends State<AgentsScreen> {
       });
     } finally {
       _creatingDefaultChat = false;
+    }
+  }
+
+  static String? _defaultPracticePortfolioId(BuildContext context) {
+    try {
+      return context
+          .read<TradeExecutor>()
+          .tradableVenues
+          .where((v) => v.isPractice)
+          .map((v) => v.id)
+          .firstOrNull;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -156,6 +210,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
       }
       _selectedChatId = chatId;
     });
+    _syncViewedAgentChat(selectedChatId: chatId);
   }
 
   Future<void> _maybeOpenPendingChat() async {
@@ -172,6 +227,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
       final chatId = pending.chatId ??
           (await chats.createChat(
             title: pending.symbol?.isNotEmpty == true ? pending.symbol : null,
+            autopilotExchangeId: _defaultPracticePortfolioId(context),
           ))
               .chatId;
       if (!mounted) return;
@@ -226,7 +282,9 @@ class _AgentsScreenState extends State<AgentsScreen> {
     if (!await _ensureLlmReady()) return;
     if (!mounted) return;
     final chats = context.read<AgentChatRepository>();
-    final thread = await chats.createChat();
+    final thread = await chats.createChat(
+      autopilotExchangeId: _defaultPracticePortfolioId(context),
+    );
     if (!mounted) return;
     setState(() {
       _clearLaunchParams();
@@ -283,6 +341,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
                     itemBuilder: (context, index) {
                       final thread = threads[index];
                       return _ChatNavTile(
+                        key: ValueKey(thread.chatId),
                         thread: thread,
                         selected: highlighted == thread.chatId,
                         onOpen: () {
@@ -320,6 +379,12 @@ class _AgentsScreenState extends State<AgentsScreen> {
           ? AgentsScreen.emptySelectionId
           : threads.first.chatId;
     }();
+
+    final viewedForSync =
+        selectedId == AgentsScreen.emptySelectionId ? null : selectedId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncViewedAgentChat(selectedChatId: viewedForSync);
+    });
 
     return ColoredBox(
       color: theme.colorScheme.background,
@@ -377,6 +442,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
 
 class _ChatNavTile extends StatelessWidget {
   const _ChatNavTile({
+    super.key,
     required this.thread,
     required this.selected,
     required this.onOpen,
@@ -400,9 +466,10 @@ class _ChatNavTile extends StatelessWidget {
     final pinColor = selected
         ? theme.colorScheme.secondaryForeground
         : theme.colorScheme.primary;
-    final updatedLabel = thread.updatedAt.millisecondsSinceEpoch == 0
+    final activityAt = thread.lastActivityAt;
+    final updatedLabel = activityAt.millisecondsSinceEpoch == 0
         ? null
-        : formatRelativeTime(thread.updatedAt);
+        : formatRelativeTime(activityAt);
     final tradePending = context.select<TradeProposalRepository, int>(
       (r) => r.pendingActionableCountForChat(thread.chatId),
     );
@@ -410,7 +477,10 @@ class _ChatNavTile extends StatelessWidget {
         context.select<InvestInterestProposalRepository, int>(
       (r) => r.pendingActionableCountForChat(thread.chatId),
     );
-    final pendingCount = tradePending + investPending;
+    final replyUnread = context.select<AppNotificationRepository, int>(
+      (r) => r.unreadAgentChatReplyCountForChat(thread.chatId),
+    );
+    final pendingCount = tradePending + investPending + replyUnread;
     final tooltipMessage = updatedLabel == null
         ? thread.title
         : '${thread.title} · $updatedLabel';
@@ -507,6 +577,11 @@ class _ChatNavTile extends StatelessWidget {
                                 ),
                               ],
                             ),
+                            PortfolioStatusPill(
+                              portfolioId:
+                                  thread.agentSettings.autopilotExchangeId,
+                            ),
+                            OperationStatusPill(operation: thread.operation),
                             ScheduleStatusPill(chatId: thread.chatId),
                           ],
                         ),

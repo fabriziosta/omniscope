@@ -6,7 +6,7 @@ enum AppNotificationKind {
   scheduledRunFailed,
   autopilotRiskHalt,
 
-  /// New assistant reply while the user is on another shell tab.
+  /// New assistant reply while the user is not viewing that chat.
   agentChatReply,
 
   /// Sticky setup reminder when no LLM API key is configured.
@@ -61,6 +61,7 @@ class AppNotification {
     this.symbol,
     this.proposalId,
     this.chatId,
+    this.activityEventId,
     this.read = false,
     this.status = AppNotificationStatus.active,
   });
@@ -74,6 +75,9 @@ class AppNotification {
   final String? symbol;
   final String? proposalId;
   final String? chatId;
+
+  /// Optional link to the [AgentActivityEvent] that created this alert.
+  final String? activityEventId;
   final bool read;
   final AppNotificationStatus status;
 
@@ -109,11 +113,13 @@ class AppNotification {
     String? symbol,
     String? proposalId,
     String? chatId,
+    String? activityEventId,
     bool? read,
     AppNotificationStatus? status,
     bool clearSymbol = false,
     bool clearProposalId = false,
     bool clearChatId = false,
+    bool clearActivityEventId = false,
   }) {
     return AppNotification(
       id: id ?? this.id,
@@ -125,6 +131,9 @@ class AppNotification {
       symbol: clearSymbol ? null : (symbol ?? this.symbol),
       proposalId: clearProposalId ? null : (proposalId ?? this.proposalId),
       chatId: clearChatId ? null : (chatId ?? this.chatId),
+      activityEventId: clearActivityEventId
+          ? null
+          : (activityEventId ?? this.activityEventId),
       read: read ?? this.read,
       status: status ?? this.status,
     );
@@ -140,6 +149,7 @@ class AppNotification {
         if (symbol != null) 'symbol': symbol,
         if (proposalId != null) 'proposalId': proposalId,
         if (chatId != null) 'chatId': chatId,
+        if (activityEventId != null) 'activityEventId': activityEventId,
         'read': read,
         'status': status.name,
       };
@@ -156,6 +166,7 @@ class AppNotification {
       symbol: json['symbol'] as String?,
       proposalId: json['proposalId'] as String?,
       chatId: json['chatId'] as String?,
+      activityEventId: json['activityEventId'] as String?,
       read: json['read'] as bool? ?? false,
       status: AppNotificationStatusX.parse(json['status'] as String?),
     );

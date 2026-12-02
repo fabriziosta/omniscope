@@ -81,13 +81,4 @@ abstract final class AppCopy {
   static const noCryptoExchangesRegistered = 'No crypto exchanges registered';
 
   static const portfolioQuoteError = 'Could not refresh prices. Try again.';
-
-  /// Portfolio tab CTA when a live-capable exchange has no API credentials yet.
-  static const connectLivePortfolioTitle = 'Unlock live balances';
-
-  static const connectLivePortfolioBody =
-      'Practice is paper money only. Add an exchange API key and secret under '
-      'Data sources to unlock read-only Live balances here.';
-
-  static const connectLivePortfolioCta = 'Open Data sources';
 }

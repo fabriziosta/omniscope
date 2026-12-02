@@ -55,6 +55,7 @@ class AgentActivityEvent {
     this.exchangeId,
     this.proposalId,
     this.messageId,
+    this.chatId,
     this.symbol,
     this.summary = '',
   });
@@ -66,6 +67,9 @@ class AgentActivityEvent {
   final String? exchangeId;
   final String? proposalId;
   final String? messageId;
+
+  /// Owning agent chat when known (scheduled runs, chat-scoped timeline rows).
+  final String? chatId;
   final String? symbol;
   final String summary;
 
@@ -77,6 +81,7 @@ class AgentActivityEvent {
         if (exchangeId != null) 'exchangeId': exchangeId,
         if (proposalId != null) 'proposalId': proposalId,
         if (messageId != null) 'messageId': messageId,
+        if (chatId != null) 'chatId': chatId,
         if (symbol != null) 'symbol': symbol,
         'summary': summary,
       };
@@ -91,6 +96,7 @@ class AgentActivityEvent {
       exchangeId: json['exchangeId'] as String?,
       proposalId: json['proposalId'] as String?,
       messageId: json['messageId'] as String?,
+      chatId: json['chatId'] as String?,
       symbol: json['symbol'] as String?,
       summary: json['summary'] as String? ?? '',
     );

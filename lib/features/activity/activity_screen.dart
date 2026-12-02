@@ -7,7 +7,7 @@ import '../../data/agents/agent_activity.dart';
 import '../../data/agents/agent_activity_repository.dart';
 import '../../data/agents/agent_app_settings.dart';
 import '../../data/agents/agent_chat_repository.dart';
-import '../../data/agents/agent_pnl_service.dart';
+import '../../data/agents/agent_owned_data_cascade.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
@@ -22,7 +22,6 @@ import '../../data/portfolio/portfolio_settings_repository.dart';
 import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/trading/trade_executor.dart';
 import '../../data/trading/trade_proposal_actions.dart';
-import '../../widgets/agent_pnl_strip.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/in_tab_back.dart';
@@ -280,14 +279,19 @@ class _ActivityScreenState extends State<ActivityScreen> {
   Future<void> _deleteOperation(String proposalId) async {
     final trades = context.read<TradeProposalRepository>();
     final invest = context.read<InvestInterestProposalRepository>();
-    final activity = context.read<AgentActivityRepository>();
+    final cascade = AgentOwnedDataCascade(
+      notifications: context.read<AppNotificationRepository>(),
+      activity: context.read<AgentActivityRepository>(),
+      trades: trades,
+      investInterest: invest,
+    );
 
     final removedTrade = await trades.delete(proposalId);
     final removedInvest =
         removedTrade ? false : await invest.delete(proposalId);
     if (!removedTrade && !removedInvest) return;
 
-    await activity.deleteForProposal(proposalId);
+    await cascade.deleteForProposal(proposalId);
     if (!mounted) return;
     if (_selectedProposalId == proposalId) {
       setState(() => _selectedProposalId = null);
@@ -875,7 +879,6 @@ class _ActivityList extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ] else ...[
-          ..._pnlRollup(context),
           for (final p in investInterestHistory) ...[
             InvestInterestTile(
               proposal: p,
@@ -900,23 +903,6 @@ class _ActivityList extends StatelessWidget {
         ],
       ],
     );
-  }
-
-  List<Widget> _pnlRollup(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final summaries = AgentPnlService.summariesByRoleSymbol(history);
-    if (summaries.isEmpty) return const [];
-    return [
-      Text('P&L by specialty · symbol', style: theme.textTheme.small),
-      const SizedBox(height: 6),
-      for (final summary in summaries)
-        AgentPnlStrip(
-          summary: summary,
-          leading: roleTitle(summary.roleId ?? ''),
-          dense: true,
-        ),
-      const SizedBox(height: 12),
-    ];
   }
 }
 

@@ -6,6 +6,7 @@ import '../../core/brand_colors.dart';
 import '../../core/formatting.dart';
 import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/trade_proposal.dart';
+import '../../data/portfolio/portfolio_catalog.dart';
 import '../../data/trading/trade_executor.dart';
 import '../../widgets/proposal_confirm_dismiss_actions.dart';
 
@@ -18,7 +19,7 @@ String agentProposalPortfolioLabel(BuildContext context, String portfolioId) {
   } catch (_) {
     // Provider may be absent in isolated tests.
   }
-  if (portfolioId == 'practice') return 'Practice';
+  if (PortfolioDescriptor.isPracticeId(portfolioId)) return 'Practice';
   return portfolioId;
 }
 

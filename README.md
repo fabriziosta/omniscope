@@ -1,6 +1,6 @@
 # Omniscope
 
-Omniscope helps you **learn investing and manage personal finance** — browse markets, watch prices, practice with a local paper portfolio, and chat with optional AI helpers. Runs on **Linux**, **Windows**, **Android**, **iOS**, **macOS**, and **Web**. No accounts.
+Omniscope helps you **learn investing and manage personal finance** — browse markets, watch prices, practice with up to five local paper portfolios (rename them; optional nicknames for live venues), and chat with optional AI helpers. Runs on **Linux**, **Windows**, **Android**, **iOS**, **macOS**, and **Web**. No accounts.
 
 ![Omniscope Markets — Favorites, Invest interest, Indices, ETFs, Stocks, and crypto](docs/screenshots/markets.png)
 
@@ -16,8 +16,8 @@ Omniscope helps you **learn investing and manage personal finance** — browse m
 
 - **Markets** — Favorites, Invest interest, Indices, ETFs, Stocks, and enabled crypto exchanges (Spot pairs); star symbols; search curated tickers by name and open asset detail
 - **Asset detail** — price, day change, short overview (default symbols), 1M / 3M / 1Y chart, agent Trade check / Review (no manual Buy/Sell), plus research links in your browser
-- **Portfolio** — practice paper trading (default $10,000 starting cash, configurable, local holdings, P&L, reset, allocation pie) plus **Live** balances when credentials are set (Crypto.com, Alpaca, …). Settings → Portfolios sets per-book diversification caps (max position / min cash / max holdings) that Autopilot enforces and agents follow
-- **Agents** — connect AI helpers with your own API key and model; chat stays on device; trading roles can Confirm into Practice or a live exchange
+- **Portfolio** — practice paper trading (default $10,000 starting cash, configurable, local holdings, P&L, reset, allocation pie) plus **Live** balances when credentials are set (Crypto.com, Alpaca, …). Manage books from the Portfolio sidebar (**New practice** / **Connect live**) and each portfolio’s ⋯ menu (rename, diversification caps, nicknames, credentials). Caps (max position / min cash / max holdings) are enforced by Autopilot and followed by agents
+- **Agents** — connect AI helpers with your own API key and model; chat stays on device; each chat shows which portfolio it targets; trading roles can Confirm into a Practice book or a live exchange
 - **Activity** — alerts, pending Confirm proposals, and a history of agent operations
 - **Settings** — appearance, data sources & credentials, practice cash, Agents (LLM keys Save/Test; shared memory; Schedule is per chat; expired keys are flagged, never auto-deleted), data & privacy (path/backup), and About
 - **No accounts** — everything stays on device in one `omniscope.json` config (Web: browser storage + import/export)

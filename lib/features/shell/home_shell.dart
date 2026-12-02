@@ -167,8 +167,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!mounted || !_chatAttentionReady) return;
     final chats = _chats;
     if (chats == null) return;
-    final onAgentsTab = context.read<ShellNavigationController>().tabIndex ==
-        ShellNavigationController.agentsTabIndex;
+    final shellNav = context.read<ShellNavigationController>();
+    final viewingChatId =
+        shellNav.tabIndex == ShellNavigationController.agentsTabIndex
+            ? shellNav.viewedAgentChatId
+            : null;
 
     for (final thread in chats.threads) {
       final next = _messageFingerprint(thread);
@@ -177,9 +180,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (prev == null || prev == next) continue;
       if (thread.messages.isEmpty) continue;
       final last = thread.messages.last;
-      // Notify only for assistant replies while the user is on another tab.
-      if (onAgentsTab || last.role != AgentChatRole.assistant) continue;
-      unawaited(_notifyOffTabAgentReply(thread, last));
+      // Skip while the user is already looking at this chat's transcript.
+      if (viewingChatId == thread.chatId ||
+          last.role != AgentChatRole.assistant) {
+        continue;
+      }
+      unawaited(_notifyUnseenAgentReply(thread, last));
     }
 
     // Drop fingerprints for deleted chats.
@@ -187,7 +193,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _chatMessageFingerprints.removeWhere((id, _) => !liveIds.contains(id));
   }
 
-  Future<void> _notifyOffTabAgentReply(
+  Future<void> _notifyUnseenAgentReply(
     AgentChatThread thread,
     AgentChatMessage last,
   ) async {
@@ -469,10 +475,13 @@ class _AgentsNavFabWithBadge extends StatelessWidget {
     final investPending = context.select<InvestInterestProposalRepository, int>(
       (r) => r.pendingActionableCount,
     );
+    final replyUnread = context.select<AppNotificationRepository, int>(
+      (r) => r.unreadAgentChatReplyCount,
+    );
     return _AgentsNavFab(
       size: size,
       selected: selected,
-      badgeCount: tradePending + investPending,
+      badgeCount: tradePending + investPending + replyUnread,
       onPressed: onPressed,
     );
   }

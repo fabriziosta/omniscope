@@ -117,9 +117,15 @@ abstract final class UserConfigDefaults {
       'items': <dynamic>[],
     },
     UserConfigKeys.paperPortfolio: {
-      'cash': PortfolioState.defaultStartingCash,
-      'holdings': <dynamic>[],
-      'startingCash': PortfolioState.defaultStartingCash,
+      'order': <String>['practice'],
+      'byId': <String, dynamic>{
+        'practice': {
+          'displayName': 'Practice',
+          'cash': PortfolioState.defaultStartingCash,
+          'holdings': <dynamic>[],
+          'startingCash': PortfolioState.defaultStartingCash,
+        },
+      },
     },
     UserConfigKeys.portfolioSettings: {
       'byPortfolioId': <String, dynamic>{
@@ -129,6 +135,7 @@ abstract final class UserConfigDefaults {
           'maxHoldingsCount': 15,
         },
       },
+      'nicknames': <String, dynamic>{},
     },
     UserConfigKeys.favorites: {
       'symbols': <String>[],

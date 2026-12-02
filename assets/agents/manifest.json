@@ -35,7 +35,7 @@
     {
       "id": "portfolioGuide",
       "title": "Portfolio & Allocation Guide",
-      "description": "Plain-language review of diversification, concentration, cash drag, and practice sizing across Practice and Live.",
+      "description": "Plain-language review of diversification, concentration, cash drag, and position sizing.",
       "framework": "genkit",
       "workload": "investigation",
       "suggestedModels": {
@@ -50,7 +50,7 @@
     {
       "id": "intradayTrading",
       "title": "Intraday Execution & Risk Control",
-      "description": "Paper-friendly trade checks with risk gates.",
+      "description": "Risk-gated trade checks with sizing and veto reasoning.",
       "framework": "genkit",
       "workload": "trading",
       "suggestedModels": {

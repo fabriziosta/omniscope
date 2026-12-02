@@ -163,6 +163,7 @@ Future<void> main() async {
     dataSources: dataSourceSettings,
     portfolio: portfolio,
     marketData: marketData,
+    portfolioSettings: portfolioSettings,
   );
 
   final agentSchedule = AgentScheduleCoordinator(

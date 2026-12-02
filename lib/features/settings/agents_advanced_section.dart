@@ -7,6 +7,7 @@ import '../../data/agents/agent_app_settings.dart';
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/agent_memory.dart';
 import '../../data/agents/agent_memory_repository.dart';
+import '../../data/agents/agent_owned_data_cascade.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal_repository.dart';
@@ -57,10 +58,12 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
           'Schedule',
           key: subsectionKeys?['schedule'],
           description:
-              'Schedule is per chat (⋯ → Schedule…). While Omniscope is '
-              'open, each enabled chat periodically Runs research then a '
-              'trade check on its focus symbols (or Markets → Invest '
-              'interest when focus is empty). Cap '
+              'Schedule is per chat (⋯ → Schedule…) and only for chats whose '
+              'Operation is Investing, Opportunity search, or Tutoring '
+              '(set automatically when the orchestrator hands off). While '
+              'Omniscope is open, each enabled chat replays that Operation '
+              'on its focus symbols (or Markets → Invest interest when focus '
+              'is empty; tutoring can refresh Markets with no focus). Cap '
               '${AgentChatRepository.maxScheduleEnabledChats} chats. '
               'Autopilot + Schedule locks that chat’s composer (hands-off).',
         ),
@@ -131,12 +134,23 @@ Future<void> _clearChats(BuildContext context) async {
     context,
     title: 'Clear all agent chats?',
     description:
-        'Deletes every saved agent conversation on this device. '
+        'Deletes every saved agent conversation on this device, plus '
+        'proposals and Activity alerts those chats owned. '
         'Agent connections and API keys are kept. This cannot be undone.',
     confirmLabel: 'Clear chats',
   );
   if (!ok || !context.mounted) return;
-  await context.read<AgentChatRepository>().clearAllThreads();
+  final removedIds =
+      await context.read<AgentChatRepository>().clearAllThreads();
+  if (!context.mounted) return;
+  if (removedIds.isNotEmpty) {
+    await AgentOwnedDataCascade(
+      notifications: context.read<AppNotificationRepository>(),
+      activity: context.read<AgentActivityRepository>(),
+      trades: context.read<TradeProposalRepository>(),
+      investInterest: context.read<InvestInterestProposalRepository>(),
+    ).deleteForChats(removedIds);
+  }
   if (!context.mounted) return;
   showAppToast(
     context,
