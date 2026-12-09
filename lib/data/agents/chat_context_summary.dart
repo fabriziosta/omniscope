@@ -21,8 +21,7 @@ abstract final class ChatContextSummary {
     final bullets = <String>[
       for (final line in existing.split('\n'))
         if (line.trim().isNotEmpty) line.trim(),
-      for (final m in candidates)
-        if (_bulletFor(m) case final b?) b,
+      for (final m in candidates) ?_bulletFor(m),
     ];
     return _trimToCap(bullets);
   }
