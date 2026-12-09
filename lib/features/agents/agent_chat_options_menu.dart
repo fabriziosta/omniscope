@@ -11,11 +11,13 @@ import '../../data/agents/invest_interest_proposal_actions.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/notifications/app_notification_repository.dart';
+import '../../data/notifications/os_notification_bridge.dart';
 import '../../data/settings/favorites_repository.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/overflow_actions_menu.dart';
+import 'chat_activity_overview.dart';
 import 'chat_agent_settings_editor.dart';
 import 'chat_mandate_editor.dart';
 import 'chat_schedule_editor.dart';
@@ -63,6 +65,9 @@ class AgentChatOptions {
       }
     }
     await chats.setAutopilotEnabled(thread.chatId, enabled: next);
+    if (next) {
+      await OsNotificationBridge.instance.requestPermissionIfNeeded();
+    }
     var appliedIi = 0;
     if (next && context.mounted) {
       final actions = InvestInterestProposalActions(
@@ -116,6 +121,14 @@ class AgentChatOptions {
     AgentChatThread thread,
   ) async {
     await showChatAgentSettingsEditor(context, thread);
+  }
+
+  /// Profit / loss rollup + pending Confirm orders for this chat.
+  static Future<void> viewActivity(
+    BuildContext context,
+    AgentChatThread thread,
+  ) async {
+    await showChatActivityOverview(context, thread);
   }
 
   static Future<void> editSchedule(
@@ -252,6 +265,13 @@ class AgentChatOptionsMenu extends StatelessWidget {
           icon: LucideIcons.slidersHorizontal,
           onTap: () {
             AgentChatOptions.editAgentSettings(context, thread);
+          },
+        ),
+        OverflowAction(
+          label: 'P&L & pending…',
+          icon: LucideIcons.circleDollarSign,
+          onTap: () {
+            AgentChatOptions.viewActivity(context, thread);
           },
         ),
         OverflowAction(

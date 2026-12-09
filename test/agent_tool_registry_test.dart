@@ -17,9 +17,11 @@ void main() {
         [
           AgentToolIds.getQuotes,
           AgentToolIds.getHistory,
+          AgentToolIds.getTechnicalSummary,
           AgentToolIds.getInvestInterest,
           AgentToolIds.getMandate,
           AgentToolIds.getPortfolioDiversification,
+          AgentToolIds.getDataSourceOperations,
           AgentToolIds.getAgentMemory,
           AgentToolIds.rememberFact,
           AgentToolIds.forgetFact,
@@ -37,6 +39,7 @@ void main() {
           AgentToolIds.getQuotes,
           AgentToolIds.getMandate,
           AgentToolIds.getPortfolioDiversification,
+          AgentToolIds.getDataSourceOperations,
           AgentToolIds.getAgentMemory,
           AgentToolIds.rememberFact,
           AgentToolIds.forgetFact,
@@ -53,6 +56,8 @@ void main() {
           AgentToolIds.getLiveBalances,
           AgentToolIds.getPortfolioDiversification,
           AgentToolIds.getAgentPnl,
+          AgentToolIds.getPendingOrders,
+          AgentToolIds.getDataSourceOperations,
           AgentToolIds.getAgentMemory,
           AgentToolIds.getAgentFleetStatus,
           AgentToolIds.getChatFocusSymbols,
@@ -65,7 +70,12 @@ void main() {
         AgentToolRegistry.toolIdsForRole('intradayTrading'),
         containsAll([
           AgentToolIds.getHistory,
+          AgentToolIds.getTechnicalSummary,
           AgentToolIds.getPortfolioDiversification,
+          AgentToolIds.sizePosition,
+          AgentToolIds.getTradeJournal,
+          AgentToolIds.getPendingOrders,
+          AgentToolIds.getDataSourceOperations,
           AgentToolIds.getAgentFleetStatus,
           AgentToolIds.pinChatSymbols,
         ]),
@@ -78,6 +88,7 @@ void main() {
           AgentToolIds.getInvestInterest,
           AgentToolIds.getMandate,
           AgentToolIds.getPortfolioDiversification,
+          AgentToolIds.getDataSourceOperations,
           AgentToolIds.getAgentMemory,
           AgentToolIds.rememberFact,
           AgentToolIds.forgetFact,
@@ -137,6 +148,22 @@ void main() {
       expect(
         AgentToolRegistry.rolesForTool(AgentToolIds.getAgentPnl),
         ['portfolioGuide', 'intradayTrading'],
+      );
+      expect(
+        AgentToolRegistry.rolesForTool(AgentToolIds.getTradeJournal),
+        ['portfolioGuide', 'intradayTrading'],
+      );
+      expect(
+        AgentToolRegistry.rolesForTool(AgentToolIds.getPendingOrders),
+        ['portfolioGuide', 'intradayTrading'],
+      );
+      expect(
+        AgentToolRegistry.rolesForTool(AgentToolIds.getTechnicalSummary),
+        ['marketResearch', 'intradayTrading'],
+      );
+      expect(
+        AgentToolRegistry.rolesForTool(AgentToolIds.sizePosition),
+        ['intradayTrading'],
       );
       expect(
         AgentToolRegistry.rolesForTool(AgentToolIds.getAgentFleetStatus),

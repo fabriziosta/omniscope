@@ -115,6 +115,13 @@ abstract final class UserConfigDefaults {
     },
     UserConfigKeys.notifications: {
       'items': <dynamic>[],
+      'prefs': <String, dynamic>{
+        'androidSystemEnabled': true,
+        'agentRepliesEnabled': true,
+        'scheduledRunsEnabled': true,
+        'confirmAutopilotEnabled': true,
+        'autopilotHaltEnabled': true,
+      },
     },
     UserConfigKeys.paperPortfolio: {
       'order': <String>['practice'],

@@ -224,6 +224,8 @@ class AgentChatThread {
     this.scheduleResetOnOpen = false,
     this.operation = ChatOperation.unset,
     this.operationRoleId,
+    this.contextSummary = '',
+    this.contextSummaryFoldedIds = const [],
     this.legacyRoleId,
   });
 
@@ -256,7 +258,8 @@ class AgentChatThread {
   /// Per-chat mood and Autopilot portfolio (specialties are always on).
   final ChatAgentSettings agentSettings;
 
-  /// When true, foreground Schedule may Run this chat on [scheduleInterval].
+  /// When true, Schedule may Run this chat on [scheduleInterval]
+  /// (Android may also run via WorkManager when the UI is closed).
   final bool scheduleEnabled;
 
   /// Cadence between scheduled research + trade-check batches.
@@ -275,6 +278,12 @@ class AgentChatThread {
 
   /// Primary specialty id for the current [operation] (e.g. tutoring role).
   final String? operationRoleId;
+
+  /// Compacted earlier asks + operation lines (not shared agent memory).
+  final String contextSummary;
+
+  /// Message ids already folded into [contextSummary] (dedupe watermark).
+  final List<String> contextSummaryFoldedIds;
 
   /// Present when migrated from a legacy per-role thread.
   final String? legacyRoleId;
@@ -325,6 +334,8 @@ class AgentChatThread {
     ChatOperation? operation,
     String? operationRoleId,
     bool clearOperationRoleId = false,
+    String? contextSummary,
+    List<String>? contextSummaryFoldedIds,
     String? legacyRoleId,
     bool clearLegacyRoleId = false,
   }) {
@@ -349,6 +360,9 @@ class AgentChatThread {
       operationRoleId: clearOperationRoleId
           ? null
           : (operationRoleId ?? this.operationRoleId),
+      contextSummary: contextSummary ?? this.contextSummary,
+      contextSummaryFoldedIds:
+          contextSummaryFoldedIds ?? this.contextSummaryFoldedIds,
       legacyRoleId:
           clearLegacyRoleId ? null : (legacyRoleId ?? this.legacyRoleId),
     );
@@ -377,6 +391,10 @@ class AgentChatThread {
         if (operation != ChatOperation.unset) 'operation': operation.name,
         if (operationRoleId != null && operationRoleId!.trim().isNotEmpty)
           'operationRoleId': operationRoleId!.trim(),
+        if (contextSummary.trim().isNotEmpty)
+          'contextSummary': contextSummary.trim(),
+        if (contextSummaryFoldedIds.isNotEmpty)
+          'contextSummaryFoldedIds': contextSummaryFoldedIds,
         if (writeLegacyRoleIdKeys && legacyRoleId != null)
           'legacyRoleId': legacyRoleId,
         // Keep roleId for older readers during transition (v1 only).
@@ -433,8 +451,23 @@ class AgentChatThread {
               true
           ? (json['operationRoleId'] as String).trim()
           : null,
+      contextSummary: (json['contextSummary'] as String?)?.trim() ?? '',
+      contextSummaryFoldedIds: _parseFoldedIds(json['contextSummaryFoldedIds']),
       legacyRoleId: legacyRoleId,
     );
+  }
+
+  static List<String> _parseFoldedIds(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      final id = item?.toString().trim() ?? '';
+      if (id.isEmpty || !seen.add(id)) continue;
+      out.add(id);
+      if (out.length >= 200) break;
+    }
+    return out;
   }
 
   factory AgentChatThread.empty({
@@ -451,6 +484,8 @@ class AgentChatThread {
     bool scheduleResetOnOpen = false,
     ChatOperation operation = ChatOperation.unset,
     String? operationRoleId,
+    String contextSummary = '',
+    List<String> contextSummaryFoldedIds = const [],
   }) {
     return AgentChatThread(
       chatId: chatId,
@@ -468,6 +503,8 @@ class AgentChatThread {
       scheduleResetOnOpen: scheduleResetOnOpen,
       operation: operation,
       operationRoleId: operationRoleId,
+      contextSummary: contextSummary,
+      contextSummaryFoldedIds: contextSummaryFoldedIds,
     );
   }
 

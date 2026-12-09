@@ -178,7 +178,7 @@ class AgentAppSettings extends ChangeNotifier {
     final until = scheduleTimeUntilNext(now);
     if (until == null) return null;
     if (until <= Duration.zero) {
-      return 'Trade check due now — will run while Omniscope stays open.'
+      return 'Trade check due now — will run while Omniscope is open.'
           '$autopilotSuffix';
     }
     final relative = _scheduleRelativeShort(until);
@@ -200,7 +200,7 @@ class AgentAppSettings extends ChangeNotifier {
       return 'Next trade check';
     }
     if (until <= Duration.zero) {
-      return 'Trade check due now — will run while Omniscope stays open';
+      return 'Trade check due now — will run while Omniscope is open';
     }
     final eta = scheduleEtaLabel(now) ?? 'Next in ${_scheduleRelativeShort(until)}';
     final local = scheduleNextRunLocalLabel(now);

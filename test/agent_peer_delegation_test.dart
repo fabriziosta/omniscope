@@ -4,6 +4,7 @@ import 'package:omniscope/data/agents/agent_chat_repository.dart';
 import 'package:omniscope/data/agents/agent_role_catalog.dart';
 import 'package:omniscope/data/agents/agents_repository.dart';
 import 'package:omniscope/data/agents/chat_models.dart';
+import 'package:omniscope/data/agents/chat_operation.dart';
 import 'package:omniscope/data/agents/genkit/agent_peer_delegation.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
@@ -34,6 +35,71 @@ void main() {
     expect(
       AgentPeerDelegation.tradingNestedPeerRoleIds,
       ['marketResearch', 'portfolioGuide'],
+    );
+  });
+
+  test('orchestratorPeerRoleIds filters by Operation / activity', () {
+    const all = [
+      'marketResearch',
+      'liveBalanceExplainer',
+      'portfolioGuide',
+      'intradayTrading',
+      'cryptoSpotGuide',
+      'marketsLiteracy',
+    ];
+    expect(
+      AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: all,
+        operation: ChatOperation.investing,
+      ),
+      ['intradayTrading', 'marketResearch', 'portfolioGuide'],
+    );
+    expect(
+      AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: all,
+        operation: ChatOperation.opportunitySearch,
+      ),
+      isNot(contains('marketsLiteracy')),
+    );
+    expect(
+      AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: all,
+        operation: ChatOperation.tutoring,
+        activityRoleId: 'marketsLiteracy',
+      ),
+      ['marketsLiteracy'],
+    );
+    expect(
+      AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: all,
+        activityRoleId: 'liveBalanceExplainer',
+      ),
+      ['liveBalanceExplainer', 'portfolioGuide'],
+    );
+    expect(
+      AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: all,
+      ),
+      all,
+    );
+  });
+
+  test('hasDelegatedTo detects nested peer tools', () {
+    expect(
+      AgentPeerDelegation.hasDelegatedTo(
+        [
+          (
+            toolName: AgentPeerDelegation.delegateToolName('marketResearch'),
+            output: 'ok',
+          ),
+        ],
+        'marketResearch',
+      ),
+      isTrue,
+    );
+    expect(
+      AgentPeerDelegation.hasDelegatedTo(const [], 'marketResearch'),
+      isFalse,
     );
   });
 

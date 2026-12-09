@@ -120,4 +120,68 @@ extension ChatOperationX on ChatOperation {
     }
     return null;
   }
+
+  /// Relative priority for sticky merges (higher wins upgrades).
+  static int priority(ChatOperation op) => switch (op) {
+        ChatOperation.investing => 4,
+        ChatOperation.opportunitySearch => 3,
+        ChatOperation.tutoring => 2,
+        ChatOperation.other => 1,
+        ChatOperation.unset => 0,
+      };
+
+  /// Resolve the next persisted Operation after a turn.
+  ///
+  /// - [freeze]: Schedule batches pin a schedulable Operation (e.g. Investing
+  ///   stays Investing across a Market Research tick).
+  /// - Never downgrade a schedulable [prior] to [ChatOperation.other] when the
+  ///   model answered without a specialty handoff (orchestrator-only).
+  static ChatOperation resolveNext({
+    required ChatOperation prior,
+    required ChatOperation computed,
+    ChatOperation? freeze,
+  }) {
+    final pinned = freeze;
+    if (pinned != null && pinned.isSchedulable) {
+      return pinned;
+    }
+    if (prior.isSchedulable && computed == ChatOperation.other) {
+      return prior;
+    }
+    if (prior == ChatOperation.unset && computed == ChatOperation.unset) {
+      return ChatOperation.unset;
+    }
+    return computed;
+  }
+
+  /// Role id to persist alongside [resolveNext].
+  static String? resolveNextRoleId({
+    required ChatOperation prior,
+    required String? priorRoleId,
+    required ChatOperation next,
+    required String? computedRoleId,
+    ChatOperation? freeze,
+  }) {
+    if (freeze != null && freeze.isSchedulable && next == freeze) {
+      final priorTrim = priorRoleId?.trim();
+      if (prior == freeze && priorTrim != null && priorTrim.isNotEmpty) {
+        return priorTrim;
+      }
+      return switch (freeze) {
+        ChatOperation.investing => 'intradayTrading',
+        ChatOperation.opportunitySearch => 'marketResearch',
+        ChatOperation.tutoring =>
+          (priorTrim == 'cryptoSpotGuide' || priorTrim == 'marketsLiteracy')
+              ? priorTrim
+              : 'marketsLiteracy',
+        _ => computedRoleId,
+      };
+    }
+    if (prior.isSchedulable &&
+        next == prior &&
+        (computedRoleId == null || computedRoleId.trim().isEmpty)) {
+      return priorRoleId;
+    }
+    return computedRoleId;
+  }
 }

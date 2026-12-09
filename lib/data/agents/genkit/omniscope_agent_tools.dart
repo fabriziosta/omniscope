@@ -4,9 +4,11 @@ import '../../market/market_data_client.dart';
 import '../../portfolio/models.dart';
 import '../../portfolio/portfolio_diversification_settings.dart';
 import '../../settings/mandate_settings.dart';
+import '../../venues/data_source_operations.dart';
 import '../../venues/live_venue_capabilities.dart';
 import '../agent_memory.dart';
 import '../chat_models.dart';
+import '../chat_operation.dart';
 import '../models.dart';
 import '../trade_proposal.dart';
 import 'agent_tool_registry.dart';
@@ -15,6 +17,10 @@ import 'omniscope_market_tools.dart';
 import 'omniscope_memory_tools.dart';
 import 'omniscope_portfolio_tools.dart';
 import 'omniscope_proposal_tools.dart';
+
+/// Resolve in-app data-source / portfolio operations for this turn.
+typedef GetDataSourceOperationsFn = List<DataSourceOperationsSnapshot>
+    Function();
 
 /// Callback that creates a pending Confirm-gated Invest interest proposal.
 typedef ProposeInvestInterestFn = Future<String> Function({
@@ -25,10 +31,20 @@ typedef ProposeInvestInterestFn = Future<String> Function({
 });
 
 /// Store a short shared memory fact (applies immediately).
-typedef RememberFactFn = Future<AgentMemoryFact?> Function(String text);
+typedef RememberFactFn = Future<AgentMemoryFact?> Function(
+  String text, {
+  List<String> tags,
+});
 
 /// Remove a shared memory fact by id or matching text.
 typedef ForgetFactFn = Future<bool> Function(String idOrText);
+
+/// Live read of shared memory (optional query / symbol / limit).
+typedef QueryAgentMemoryFn = String Function({
+  String? query,
+  String? symbol,
+  int? limit,
+});
 
 /// Compact fleet / Autopilot / Schedule status (no sibling transcripts).
 typedef GetAgentFleetStatusFn = String Function();
@@ -64,14 +80,21 @@ class OmniscopeAgentToolDeps {
     this.autopilotEnabled = false,
     this.memoryEnabled = true,
     this.memorySummary,
+    this.queryAgentMemory,
     this.rememberFact,
     this.forgetFact,
     this.getFleetStatus,
     this.pinChatSymbols,
     this.unpinChatSymbols,
     this.proposeInvestInterest,
+    this.getDataSourceOperations,
     this.tradeProposals = const [],
     this.chatId,
+    this.chatOperation = ChatOperation.unset,
+    this.activityRoleId,
+    this.preferredPortfolioDisplayName,
+    this.contextSummary,
+    this.pendingOrdersSummary,
   });
 
   final MarketDataClient marketData;
@@ -118,6 +141,9 @@ class OmniscopeAgentToolDeps {
   /// Compact shared-memory summary for system prompts (when Memory on).
   final String? memorySummary;
 
+  /// Live memory read for [getAgentMemory] (avoids stale turn snapshot).
+  final QueryAgentMemoryFn? queryAgentMemory;
+
   /// When set with [memoryEnabled], [rememberFact] tool persists a fact.
   final RememberFactFn? rememberFact;
 
@@ -136,11 +162,29 @@ class OmniscopeAgentToolDeps {
   /// When set, [proposeInvestInterestDiff] creates a pending proposal.
   final ProposeInvestInterestFn? proposeInvestInterest;
 
+  /// When set, [getDataSourceOperations] returns in-app ops per source.
+  final GetDataSourceOperationsFn? getDataSourceOperations;
+
   /// Executed/pending trade proposals for read-only P&L tools.
   final List<TradeProposal> tradeProposals;
 
   /// Current chat id (for chat-scoped P&L).
   final String? chatId;
+
+  /// Persisted chat Operation (drives orchestrator peer ACL + preamble).
+  final ChatOperation chatOperation;
+
+  /// Starter / Schedule requested specialty for this turn (optional).
+  final String? activityRoleId;
+
+  /// Human label for [preferredPortfolioId] (Autopilot / Confirm target).
+  final String? preferredPortfolioDisplayName;
+
+  /// Compacted earlier-chat digest (outside LLM window / past 100 messages).
+  final String? contextSummary;
+
+  /// Short pending Confirm order lines for this chat (system preamble).
+  final String? pendingOrdersSummary;
 }
 
 /// Registers market / portfolio tools on [ai] for the given [deps].

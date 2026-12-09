@@ -1,4 +1,5 @@
 import '../market/models.dart';
+import 'chat_operation.dart';
 import 'genkit/agent_tool_registry.dart';
 import 'models.dart';
 
@@ -49,7 +50,8 @@ class AgentRolePrompts {
       'block is enough. Each block must look exactly like:\n'
       '```json\n'
       '{"ticker":"SYMBOL","action":"buy|sell|hold","quantity":0.01,'
-      '"rationale":"short reason","risk_approved":true}\n'
+      '"rationale":"short reason","risk_approved":true,'
+      '"defer_to_schedule":false}\n'
       '```\n'
       'quantity is a positive decimal (base units / shares), not necessarily '
       'a whole number. For crypto spot pairs (e.g. BTC_USD, ETH_USD), size '
@@ -59,13 +61,30 @@ class AgentRolePrompts {
       'fraction (e.g. 0.01) or action=hold / risk_approved=false. For '
       'equities, whole shares are fine unless the target supports fractionals. '
       'Always check getPracticePortfolio / getLiveBalances plus a quote '
-      'before sizing. Call getPortfolioDiversification for the target book and '
+      'before sizing; prefer sizePosition for a deterministic qty hint '
+      '(still narrate risk). Call getTechnicalSummary (or getHistory) '
+      'instead of inventing indicators from closes alone. Use '
+      'getTradeJournal / getAgentPnl for recent fills and open P&L. '
+      'Call getPendingOrders before proposing a duplicate Confirm row for '
+      'the same symbol/side. '
+      'Call getDataSourceOperations before assuming a '
+      'buy/sell path is unlocked — only use ops listed as available. '
+      'Practice books always expose market buy/sell (and schedule buy/sell '
+      'recheck when this Investing chat has Schedule on); never refuse a '
+      'trade only because no live venue credentials are connected — target '
+      'the Autopilot / Confirm Practice book instead. Live venues need key+'
+      'secret when listed locked. Call '
+      'getPortfolioDiversification for the target book and '
       'keep post-trade weights inside max position, min cash, and max holdings. '
       'Respect Mandate max notional and daily fill rails across '
       'a basket — do not oversize the sum. action=hold or '
-      'risk_approved=false means do not trade. Suggestions target the '
-      'user\'s chosen portfolio — they pick it on Confirm (or use their '
-      'Autopilot default). Size and veto carefully; fills move capital.';
+      'risk_approved=false means do not trade. Set defer_to_schedule=true on '
+      'a buy/sell when this chat\'s Schedule should re-check the thesis on '
+      'the next Investing tick before fill (skip same-turn Autopilot); use '
+      'false (or omit) for immediate Confirm/Autopilot. Fills only target '
+      'this chat\'s linked Autopilot portfolio (Practice by default when '
+      'unset) — do not assume other Practice books or live venues. Size and '
+      'veto carefully; fills move capital.';
 
   static const Map<String, String> _byRoleId = {
     'marketResearch':
@@ -89,11 +108,11 @@ class AgentRolePrompts {
             'fills belong to the trading specialty (the orchestrator should '
             'have delegated there). Pick from the curated Markets catalog / '
             'crypto spot pairs (validate with getQuotes); do not invent '
-            'listings. When a discovered symbol warrants a trade check and a '
-            'trading peer is listed under <sub-agents>, delegate a focused '
-            'task (symbol + thesis) instead of inventing orders yourself. Do '
-            'not invent precise fundamentals you were not given. Do not emit '
-            'executable buy/sell JSON yourself.',
+            'listings. When a discovered symbol warrants a trade check, '
+            'return a clear thesis to the orchestrator (you cannot call '
+            'trading yourself — only the orchestrator and nested trading '
+            'peers can). Do not invent precise fundamentals you were not '
+            'given. Do not emit executable buy/sell JSON yourself.',
     'liveBalanceExplainer':
         '$_sharedGuardrails Your role is Live Balance Explainer. '
             'Explain the user\'s live exchange snapshot in plain language: '
@@ -108,33 +127,37 @@ class AgentRolePrompts {
             'Review the user\'s portfolio snapshot(s): cash vs holdings, '
             'concentration, diversification, cash drag, and proposed size '
             'vs cash and average cost. '
+            'Call getDataSourceOperations before assuming a buy/sell path is '
+            'unlocked (Practice books always support market buy/sell without '
+            'live credentials). '
             'Read getPortfolioDiversification for the target book and explain '
             'whether current or proposed weights fit those caps. '
             'Prefer short conversational replies with concrete figures. '
             'Propose Invest interest updates when diversification suggests a '
             'different watch list (prefer add-only under Autopilot; remove/set '
             'still need Confirm). When a rebalance idea needs a concrete trade '
-            'check and a trading peer is listed under <sub-agents>, delegate a '
-            'focused task (symbol + thesis) instead of inventing orders '
-            'yourself. Do not invent positions. Do not emit executable '
-            'buy/sell JSON yourself.',
+            'check, return sizing / concentration guidance to the orchestrator '
+            '(you cannot call trading yourself). Do not invent positions. Do '
+            'not emit executable buy/sell JSON yourself.',
     'intradayTrading':
         '$_sharedGuardrails Your role is Intraday Execution & Risk Control. '
-            'Primary job: size and risk-gate buy/sell suggestions for the '
-            'target portfolio. After Confirm / Autopilot, fills move '
-            'capital — size and veto carefully. '
+            'Primary job: size and risk-gate buy/sell suggestions for this '
+            'chat\'s linked Autopilot portfolio (Practice by default). After '
+            'Confirm / Autopilot, fills move capital — size and veto carefully. '
             'When the user (or a schedule wake) names specific tickers with '
             'buy / sell / start investing / allocate intent, treat those '
             'named symbols as the trade universe for this turn — emit one '
             'fenced trade JSON per actionable symbol after sizing within '
             'Mandate. Do not only add them to Invest interest. '
             'Otherwise pick from Markets → Invest interest by reading charts '
-            'via getHistory (summary + recent closes — not UI pixels). '
+            'via getHistory / getTechnicalSummary (deterministic SMA/RSI/'
+            'ATR/trend + recent closes — not UI pixels). '
             'Workflow (required): (1) Prefer named tickers in the user '
             'message when present; else call getInvestInterest (or use the '
-            'injected list) and scan with getQuotes / getHistory (pick '
-            'interval for the horizon — 5m/15m/1h for short windows, 1d for '
-            'swings). Chat focus symbols are secondary only. '
+            'injected list) and scan with getQuotes / getHistory / '
+            'getTechnicalSummary (pick interval for the horizon — 5m/15m/1h '
+            'for short windows, 1d for swings). Chat focus symbols are '
+            'secondary only. '
             'When a Market snapshot is prepended for a named ticker, use it '
             'as starting prices but still compare against Invest interest / '
             'Mandate. (2) If no named tickers and Invest interest is empty '
@@ -187,10 +210,15 @@ class AgentRolePrompts {
     String? mandateSummary,
     String? diversificationSummary,
     String? memorySummary,
+    String? contextSummary,
+    String? pendingOrdersSummary,
     AgentAnswerMood answerMood = AgentAnswerMood.plain,
     String? answerMoodNote,
     bool autopilotEnabled = false,
     bool memoryEnabled = true,
+    ChatOperation chatOperation = ChatOperation.unset,
+    String? preferredPortfolioId,
+    String? preferredPortfolioDisplayName,
   }) {
     final base = _byRoleId[roleId] ??
         '$_sharedGuardrails Help the user with investing and portfolio '
@@ -198,14 +226,21 @@ class AgentRolePrompts {
     return '$base'
         '${toolsPreamble(roleId, memoryEnabled: memoryEnabled)}'
         '${moodPreamble(mood: answerMood, note: answerMoodNote)}'
+        '${operationPreamble(chatOperation)}'
         '${mandatePreamble(mandateSummary)}'
         '${diversificationPreamble(diversificationSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
         '${_marketsCatalogForRole(roleId)}'
+        '${contextSummaryPreamble(contextSummary)}'
+        '${pendingOrdersPreamble(pendingOrdersSummary)}'
         '${memoryPreamble(memorySummary, memoryEnabled: memoryEnabled)}'
         '${fleetStatusPreamble(autopilotEnabled: autopilotEnabled, memoryEnabled: memoryEnabled)}'
-        '${autopilotPreamble(autopilotEnabled)}';
+        '${autopilotPreamble(
+          autopilotEnabled,
+          preferredPortfolioId: preferredPortfolioId,
+          preferredPortfolioDisplayName: preferredPortfolioDisplayName,
+        )}';
   }
 
   static String _marketsCatalogForRole(String roleId) {
@@ -249,11 +284,16 @@ class AgentRolePrompts {
     String? mandateSummary,
     String? diversificationSummary,
     String? memorySummary,
+    String? contextSummary,
+    String? pendingOrdersSummary,
     List<String> specialtyRoleIds = const [],
     AgentAnswerMood answerMood = AgentAnswerMood.plain,
     String? answerMoodNote,
     bool autopilotEnabled = false,
     bool memoryEnabled = true,
+    ChatOperation chatOperation = ChatOperation.unset,
+    String? preferredPortfolioId,
+    String? preferredPortfolioDisplayName,
   }) {
     final names = specialtyRoleIds.isEmpty
         ? 'the available specialty agents'
@@ -261,6 +301,16 @@ class AgentRolePrompts {
     return '$_sharedGuardrails You are the Omniscope orchestrator. '
         'Analyze the user request and delegate to the appropriate specialty '
         'agent via the delegate_to_* tools ($names). '
+        'Only those peers are available this turn — do not invent other '
+        'specialty names. '
+        'When delegating to trading, include symbol (or clear universe) and '
+        'side (buy/sell/hold intent). For risk_approved=true Autopilot fills, '
+        'you MUST also call Market Research top-level in this same turn '
+        '(orchestrator → Market Research) — nested research inside trading '
+        'alone is not visible to app soft-checks. Ask trading to nested-run '
+        'Market Research / Portfolio Guide as well for better sizing; do not '
+        'invent risk approval yourself. Prefer trade JSON that trading '
+        'emitted over inventing fences in your final reply. '
         'For trade checks / execution intents — including "start investing", '
         'buy, sell, allocate, deploy capital, or invest these under '
         'Autopilot — prefer the trading specialty (it sizes named tickers '
@@ -288,16 +338,54 @@ class AgentRolePrompts {
         'successful tool call). Chat replies and Activity do '
         'not apply changes. When a trading specialty returns trade JSON, '
         'include every fenced trade JSON block at the end of your reply so '
-        'the app can create Confirm-gated proposals.'
+        'the app can create Confirm-gated proposals. Prefer specialties that '
+        'can call getPendingOrders before duplicating open Confirm rows.'
         '${moodPreamble(mood: answerMood, note: answerMoodNote)}'
+        '${operationPreamble(chatOperation)}'
         '${mandatePreamble(mandateSummary)}'
         '${diversificationPreamble(diversificationSummary)}'
         '${focusSymbolsPreamble(focusSymbols)}'
         '${investInterestPreamble(investInterestSymbols, autopilotEnabled: autopilotEnabled)}'
         '${marketsCatalogPreamble()}'
+        '${contextSummaryPreamble(contextSummary)}'
+        '${pendingOrdersPreamble(pendingOrdersSummary)}'
         '${memoryPreamble(memorySummary, memoryEnabled: memoryEnabled)}'
         '${fleetStatusPreamble(autopilotEnabled: autopilotEnabled, memoryEnabled: memoryEnabled)}'
-        '${autopilotPreamble(autopilotEnabled)}';
+        '${autopilotPreamble(
+          autopilotEnabled,
+          preferredPortfolioId: preferredPortfolioId,
+          preferredPortfolioDisplayName: preferredPortfolioDisplayName,
+        )}';
+  }
+
+  /// Compacted earlier turns (outside the verbatim LLM window).
+  static String contextSummaryPreamble(String? summary) {
+    final text = summary?.trim() ?? '';
+    if (text.isEmpty) return '';
+    return ' Earlier in this chat (compacted — older asks and agent '
+        'operations; recent turns follow in the message history):\n$text';
+  }
+
+  /// Pending Confirm / deferred trade rows for this chat.
+  static String pendingOrdersPreamble(String? summary) {
+    final text = summary?.trim() ?? '';
+    if (text.isEmpty) return '';
+    if (text.startsWith('No pending')) {
+      return ' Pending Confirm trade orders: none. Call getPendingOrders '
+          'to re-check.';
+    }
+    return ' Pending Confirm trade orders for this chat (in-app queue, '
+        'not venue limits):\n$text Call getPendingOrders to re-read.';
+  }
+
+  /// This chat's Operation (Schedule / peer preference).
+  static String operationPreamble(ChatOperation operation) {
+    if (operation == ChatOperation.unset) {
+      return ' This chat has no Operation yet — pick the specialty that '
+          'best matches the user message from the available peers.';
+    }
+    return ' This chat\'s Operation is ${operation.shortLabel}. Prefer '
+        'peers that match that Operation for ambiguous follow-ups.';
   }
 
   /// This chat's focus symbols (chips above composer) — not Invest interest.
@@ -364,10 +452,19 @@ class AgentRolePrompts {
   }
 
   /// Autopilot state for this chat + UI-only toggle instructions.
-  static String autopilotPreamble(bool enabled) {
+  static String autopilotPreamble(
+    bool enabled, {
+    String? preferredPortfolioId,
+    String? preferredPortfolioDisplayName,
+  }) {
+    final id = preferredPortfolioId?.trim() ?? '';
+    final name = preferredPortfolioDisplayName?.trim() ?? '';
+    final portfolioLabel = id.isEmpty
+        ? 'this chat\'s linked Autopilot portfolio (Practice by default)'
+        : (name.isEmpty ? id : '$name ($id)');
     if (enabled) {
       return ' Autopilot is ON: risk-approved trade proposals may auto-submit '
-          'to the default portfolio when trading emits fenced trade JSON. '
+          'to $portfolioLabel when trading emits fenced trade JSON. '
           'Autopilot does not invent buys from chat text alone. '
           'Secondary: investigation add-only Invest interest proposals '
           '(add with empty remove, no set) from marketResearch / '
@@ -378,14 +475,19 @@ class AgentRolePrompts {
           'Autopilot — if the user wants it off, ask them to use the '
           'Autopilot pill on the Agents list or this chat\'s ⋯ menu.';
     }
-    return ' Autopilot is OFF for this chat. You cannot enable Autopilot. '
-        'If the user asks to turn Autopilot on (or "enable Autopilot"), tell '
-        'them to use the Autopilot pill on the Agents list or this chat\'s '
-        '⋯ menu — never claim it is on, never say you are turning it on, and '
-        'do not invent a tool call for it (cap: 5 chats).';
+    return ' Autopilot is OFF for this chat. Confirm fills still target '
+        '$portfolioLabel when the user taps Confirm. You cannot enable '
+        'Autopilot. If the user asks to turn Autopilot on (or "enable '
+        'Autopilot"), tell them to use the Autopilot pill on the Agents '
+        'list or this chat\'s ⋯ menu — never claim it is on, never say you '
+        'are turning it on, and do not invent a tool call for it (cap: 5 '
+        'chats).';
   }
 
   /// Shared cross-chat memory facts (only when Memory is on for this chat).
+  ///
+  /// [summary] should already be a short top‑K / relevance subset — not the
+  /// full 50-fact dump. Agents call getAgentMemory with query/symbol for more.
   static String memoryPreamble(
     String? summary, {
     bool memoryEnabled = true,
@@ -394,11 +496,15 @@ class AgentRolePrompts {
     final text = summary?.trim() ?? '';
     if (text.isEmpty) {
       return ' Shared agent memory is empty. Use rememberFact for durable '
-          'preferences or conclusions the user may want in other chats; '
-          'call getAgentMemory to re-read; forgetFact to remove.';
+          'preferences or conclusions (optional tags like preference, lesson, '
+          'symbol:AAPL); call getAgentMemory with query/symbol to search; '
+          'forgetFact to remove.';
     }
-    return ' $text Call getAgentMemory to re-read. Use rememberFact / '
-        'forgetFact to update (applies immediately across Memory-on chats).';
+    return ' $text Call getAgentMemory with query/symbol/limit for more or '
+        'a filtered read (live). Use rememberFact (optional tags) / '
+        'forgetFact to update (applies immediately across Memory-on chats). '
+        'After fills or Schedule Investing ticks, prefer a short tagged '
+        'lesson fact when useful.';
   }
 
   /// Hint to call [getAgentFleetStatus] when Autopilot or Memory is on.
@@ -593,6 +699,7 @@ class AgentRolePrompts {
     String? mandateSummary,
     required int index,
     required int total,
+    String? deferredIntentSummary,
   }) {
     final sym = symbol.trim().toUpperCase();
     final cadence = intervalLabel.trim().isEmpty
@@ -608,10 +715,64 @@ class AgentRolePrompts {
     } else {
       buf.write('Check Mandate rails. ');
     }
+    final deferred = deferredIntentSummary?.trim() ?? '';
+    if (deferred.isNotEmpty) {
+      buf.write(
+        'Open deferred schedule intent still pending: $deferred. '
+        'Do not blindly double-propose the same side unless sizing changed; '
+        'prefer revalidation outcome already handled. ',
+      );
+    }
     buf.write(
+      'Call getDataSourceOperations if unsure which buy/sell paths are open. '
       'Scan the chart via getHistory, narrate brief sizing/risk reasoning, '
       'then emit fenced trade JSON for $sym (buy/sell when risk-approved, '
-      'or hold with risk_approved=false). Do not only add Invest interest.',
+      'or hold with risk_approved=false). Use defer_to_schedule=true only when '
+      'you want the next Investing Schedule tick to re-check before fill. '
+      'Do not only add Invest interest.',
+    );
+    return buf.toString();
+  }
+
+  /// Dedicated revalidation wake for a deferred buy/sell pending Schedule.
+  static String scheduledTradeRevalidationUserPrompt({
+    required String symbol,
+    required String intervalLabel,
+    required String sideLabel,
+    required double quantity,
+    required String rationale,
+    required String proposalId,
+    String? mandateSummary,
+    required int index,
+    required int total,
+  }) {
+    final sym = symbol.trim().toUpperCase();
+    final cadence = intervalLabel.trim().isEmpty
+        ? 'on schedule'
+        : 'every ${intervalLabel.trim()}';
+    final qtyLabel = quantity == quantity.roundToDouble()
+        ? quantity.toInt().toString()
+        : quantity.toString();
+    final why = rationale.trim().isEmpty ? '(no prior rationale)' : rationale.trim();
+    final buf = StringBuffer(
+      'Scheduled trade revalidation ($cadence) · symbol $index of $total: '
+      'Re-check deferred $sideLabel $qtyLabel $sym (proposal $proposalId). '
+      'Prior rationale: $why. ',
+    );
+    final mandate = mandateSummary?.trim() ?? '';
+    if (mandate.isNotEmpty) {
+      buf.write('Check Mandate rails ($mandate). ');
+    } else {
+      buf.write('Check Mandate rails. ');
+    }
+    buf.write(
+      'Call getDataSourceOperations, refresh quotes/history and portfolio, '
+      'then decide if the thesis still applies for THIS chat. '
+      'If still valid: emit the SAME action ($sideLabel) with updated quantity/'
+      'rationale, risk_approved=true, and defer_to_schedule=false so Confirm/'
+      'Autopilot can fill. If the thesis is broken: emit action=hold with '
+      'risk_approved=false (withdraw the deferred intent). '
+      'Do not invent a different side without explaining the flip.',
     );
     return buf.toString();
   }

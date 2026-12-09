@@ -1,4 +1,5 @@
 import '../market/models.dart';
+import 'agent_technicals.dart';
 
 /// Whitelisted range/interval pairs and compact history formatting for agents.
 abstract final class AgentHistoryQuery {
@@ -72,6 +73,14 @@ abstract final class AgentHistoryQuery {
       buf.write('; high≈${_num(hi)} low≈${_num(lo)}');
     }
     buf.writeln('.');
+    buf.writeln(
+      AgentTechnicals.summarize(
+        symbol: symbol,
+        range: range,
+        interval: interval,
+        candles: candles,
+      ),
+    );
 
     final recent = candles.length <= maxRecentBars
         ? candles

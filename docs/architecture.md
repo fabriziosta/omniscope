@@ -12,7 +12,7 @@ lib/
   data/market/              # MarketDataClient, Yahoo, caching, routing
   data/crypto/              # CryptoExchangeClient + Crypto.com adapter
   data/brokers/             # Alpaca (+ future equity brokers)
-  data/venues/              # VenueCatalog, shared live portfolio models
+  data/venues/              # VenueCatalog, DataSourceOperations, live portfolio models
   data/trading/             # TradeExecutor, proposal actions, broker registry
   data/portfolio/           # practice paper portfolio (omniscope.json slice)
   data/agents/              # chats, Genkit runner/tools, catalog, proposals
@@ -33,6 +33,8 @@ Non-UI packages: `http`, `shared_preferences`, `path_provider`, `intl`, `provide
 Equities / indices use **Yahoo Finance** chart endpoints (keyless, unofficial). Crypto uses a swappable [`CryptoExchangeClient`](../lib/data/crypto/crypto_exchange_client.dart) registry; **Crypto.com Exchange** public REST is registered first. Equity brokers (e.g. **Alpaca**) register via [`VenueCatalog`](../lib/data/venues/venue_catalog.dart) for Live portfolio + agent orders — not as Markets quote sources.
 
 Optional venue API credentials: **Settings → Data sources → Credentials**. Market data is reached through [`RoutingMarketDataClient`](../lib/data/market/routing_market_data_client.dart). Secrets and other customizations share one **`omniscope.json`** via [`UserConfigStore`](../lib/data/settings/user_config_store.dart) (`path_provider` on native; prefs blob on Web). Practice portfolio holdings live in the same document’s `paperPortfolio` slice — not a separate SharedPreferences key.
+
+In-app **operations** (quotes, balances, market buy/sell, Schedule buy/sell recheck) are resolved by [`DataSourceOperationsCatalog`](../lib/data/venues/data_source_operations.dart) for Settings chips and the agent `getDataSourceOperations` tool. Trade proposals may set `defer_to_schedule` / `needsScheduleRevalidation` so Investing Schedule re-validates before fill.
 
 - Data may be delayed; endpoints can change or rate-limit without notice.
 - **Web:** Yahoo’s chart host omits CORS headers; equities on Web go through a public GET proxy inside [`YahooMarketDataClient`](../lib/data/market/yahoo_market_data_client.dart). Native targets call Yahoo directly. Private broker APIs may be blocked by CORS on Web.

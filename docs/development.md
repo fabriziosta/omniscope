@@ -37,8 +37,10 @@ sudo apt-get install -y python3-pil
 
 ## Android
 
-Install Android Studio / SDK, accept licenses, and connect a device or emulator.  
+Install Android Studio / SDK, accept licenses, and connect a device or emulator.
 The `android/` tree is generated; Internet permission is already declared for market requests.
+
+**Background Schedule / OS notifications:** With one or more chats Schedule-on, Omniscope registers a WorkManager periodic task (`AndroidBackgroundSchedule`) that can run Genkit ticks while the app is backgrounded or closed (dataSync foreground service + `POST_NOTIFICATIONS`). Agent Activity alerts also mirror to the system tray via `flutter_local_notifications`. Aggressive OEM battery savers can still delay or kill workers — whitelist Omniscope in system battery settings when testing Autopilot + Schedule hands-off. Other platforms keep foreground-only Schedule.
 
 ## Run
 

@@ -49,6 +49,7 @@ abstract final class TradeProposalLlmSchema {
     'quantity',
     'rationale',
     'risk_approved',
+    'defer_to_schedule',
   ];
 }
 
@@ -104,6 +105,7 @@ class TradeProposal {
     this.fillNotional,
     this.filledAt,
     this.realizedPnl,
+    this.needsScheduleRevalidation = false,
   });
 
   final String id;
@@ -134,11 +136,19 @@ class TradeProposal {
   /// Realized P&L for sells when cost basis was known at fill time.
   final double? realizedPnl;
 
+  /// When true, skip same-turn Autopilot; Investing Schedule must re-check
+  /// before fill (from LLM `defer_to_schedule`).
+  final bool needsScheduleRevalidation;
+
   bool get isActionable =>
       status == TradeProposalStatus.pending &&
       side != TradeProposalSide.hold &&
       quantity > 0 &&
       riskApproved;
+
+  /// Pending buy/sell waiting for the next Investing Schedule revalidation.
+  bool get isDeferredPending =>
+      needsScheduleRevalidation && isPendingConfirmable;
 
   /// Pending buy/sell with qty — Confirm/Dismiss (may still lack risk approval).
   bool get isPendingConfirmable =>
@@ -192,6 +202,7 @@ class TradeProposal {
     double? fillNotional,
     DateTime? filledAt,
     double? realizedPnl,
+    bool? needsScheduleRevalidation,
     bool clearExecutionError = false,
     bool clearOrderId = false,
     bool clearFillEconomics = false,
@@ -220,6 +231,8 @@ class TradeProposal {
       filledAt: clearFillEconomics ? null : (filledAt ?? this.filledAt),
       realizedPnl:
           clearFillEconomics ? null : (realizedPnl ?? this.realizedPnl),
+      needsScheduleRevalidation:
+          needsScheduleRevalidation ?? this.needsScheduleRevalidation,
     );
   }
 
@@ -243,6 +256,7 @@ class TradeProposal {
         if (fillNotional != null) 'fillNotional': fillNotional,
         if (filledAt != null) 'filledAt': filledAt!.toIso8601String(),
         if (realizedPnl != null) 'realizedPnl': realizedPnl,
+        'needsScheduleRevalidation': needsScheduleRevalidation,
       };
 
   factory TradeProposal.fromJson(Map<String, dynamic> json) {
@@ -273,6 +287,9 @@ class TradeProposal {
       fillNotional: (json['fillNotional'] as num?)?.toDouble(),
       filledAt: DateTime.tryParse(json['filledAt'] as String? ?? ''),
       realizedPnl: (json['realizedPnl'] as num?)?.toDouble(),
+      needsScheduleRevalidation: json['needsScheduleRevalidation'] as bool? ??
+          json['defer_to_schedule'] as bool? ??
+          false,
     );
   }
 
@@ -311,6 +328,12 @@ class TradeProposal {
     final risk = json['riskApproved'] as bool? ??
         json['risk_approved'] as bool? ??
         false;
+    final defer = json['needsScheduleRevalidation'] as bool? ??
+        json['defer_to_schedule'] as bool? ??
+        false;
+    // Holds never defer — only buy/sell intents wait for Schedule recheck.
+    final needsRevalidation =
+        defer && side != TradeProposalSide.hold && qty > 0;
 
     return TradeProposal(
       id: newId(),
@@ -325,6 +348,7 @@ class TradeProposal {
       createdAt: DateTime.now().toUtc(),
       chatId: chatId,
       sourceMessageId: sourceMessageId,
+      needsScheduleRevalidation: needsRevalidation,
     );
   }
 }

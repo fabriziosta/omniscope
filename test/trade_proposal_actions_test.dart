@@ -245,6 +245,37 @@ void main() {
     );
   });
 
+  test('confirm hard-blocks Mandate universe mismatches', () async {
+    final h = await harness(
+      mandate: const ChatMandate(universe: MandateUniverse.equities),
+    );
+    final proposal = TradeProposal(
+      id: 'tp_universe',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'BTC_USD',
+      side: TradeProposalSide.buy,
+      quantity: 0.01,
+      rationale: 'test',
+      riskApproved: true,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+      chatId: h.chatId,
+    );
+    await h.proposals.upsert(proposal);
+
+    final err = await h.actions.confirm(
+      proposal.id,
+      targetPortfolioId: PortfolioDescriptor.practiceId,
+      acknowledgeStrategyWarning: true,
+    );
+    expect(err, contains('Mandate universe'));
+    expect(
+      h.proposals.byId(proposal.id)!.status,
+      TradeProposalStatus.pending,
+    );
+  });
+
   test('autopilot skips when daily fill budget reached', () async {
     final h = await harness(
       mandate: const ChatMandate(maxAutopilotFillsPerDay: 1),
@@ -399,6 +430,10 @@ void main() {
   test('preferredPortfolioId reads chat agentSettings', () async {
     final h = await harness();
     expect(
+      h.actions.linkedPortfolioId(chatId: h.chatId),
+      PortfolioDescriptor.practiceId,
+    );
+    expect(
       h.actions.preferredPortfolioId(chatId: h.chatId),
       PortfolioDescriptor.practiceId,
     );
@@ -408,5 +443,48 @@ void main() {
     );
     expect(h.actions.preferredPortfolioId(chatId: h.chatId), 'practice');
     expect(h.actions.needsPortfolioPicker(chatId: h.chatId), isFalse);
+  });
+
+  test('confirm rejects missing chatId and portfolio mismatch', () async {
+    final h = await harness();
+    final orphan = TradeProposal(
+      id: 'tp_orphan',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'AAPL',
+      side: TradeProposalSide.buy,
+      quantity: 1,
+      rationale: 'test',
+      riskApproved: true,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+    );
+    await h.proposals.upsert(orphan);
+    expect(
+      await h.actions.confirm(orphan.id),
+      'This proposal is not linked to a chat.',
+    );
+
+    final linked = TradeProposal(
+      id: 'tp_mismatch',
+      roleId: 'intradayTrading',
+      exchangeId: 'practice',
+      symbol: 'AAPL',
+      side: TradeProposalSide.buy,
+      quantity: 1,
+      rationale: 'test',
+      riskApproved: true,
+      status: TradeProposalStatus.pending,
+      createdAt: DateTime.utc(2026, 1, 1),
+      chatId: h.chatId,
+    );
+    await h.proposals.upsert(linked);
+    expect(
+      await h.actions.confirm(
+        linked.id,
+        targetPortfolioId: 'crypto_com',
+      ),
+      contains('cannot operate on'),
+    );
   });
 }

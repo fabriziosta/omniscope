@@ -82,6 +82,21 @@ extension MandateUniverseX on MandateUniverse {
       orElse: () => MandateUniverse.both,
     );
   }
+
+  /// Heuristic: underscore/hyphen pairs look like crypto spot tickers.
+  static bool looksLikeCryptoSymbol(String symbol) {
+    final s = symbol.trim().toUpperCase();
+    if (s.isEmpty) return false;
+    return s.contains('_') || s.contains('-');
+  }
+
+  /// Whether [symbol] fits this universe (both always matches).
+  bool allowsSymbol(String symbol) {
+    if (this == MandateUniverse.both) return true;
+    final crypto = looksLikeCryptoSymbol(symbol);
+    if (this == MandateUniverse.equities) return !crypto;
+    return crypto; // crypto-only
+  }
 }
 
 /// Per-chat investment policy agents must respect.

@@ -1,3 +1,5 @@
+import '../runtime/platform_android_stub.dart'
+    if (dart.library.io) '../runtime/platform_android_io.dart';
 import 'agent_app_settings.dart';
 import 'chat_models.dart';
 import 'chat_operation.dart';
@@ -5,6 +7,14 @@ import 'models.dart';
 
 /// Due / ETA helpers for a chat's own Schedule cadence.
 abstract final class ChatSchedule {
+  /// Extra clause for status copy when Android can run Schedule closed.
+  static String get androidBackgroundHint {
+    if (isAndroidOs) {
+      return ' (Android can also run in the background)';
+    }
+    return '';
+  }
+
   static bool isDue(AgentChatThread thread, DateTime now) {
     if (!thread.scheduleEnabled) return false;
     final last = thread.scheduleLastRunAt;
@@ -103,7 +113,8 @@ abstract final class ChatSchedule {
     final until = timeUntilNext(thread, now);
     if (until == null) return null;
     if (until <= Duration.zero) {
-      return '${_capitalize(noun)} due now — will run while Omniscope stays open.'
+      return '${_capitalize(noun)} due now — will run while Omniscope is open'
+          '${ChatSchedule.androidBackgroundHint}.'
           '$autopilotSuffix';
     }
     final relative = _relativeShort(until);
@@ -142,8 +153,8 @@ abstract final class ChatSchedule {
       return 'Next $noun$resetNote';
     }
     if (until <= Duration.zero) {
-      return '${_capitalize(noun)} due now — will run while Omniscope stays open'
-          '$resetNote';
+      return '${_capitalize(noun)} due now — will run while Omniscope is open'
+          '$androidBackgroundHint$resetNote';
     }
     final eta = etaLabel(thread, now) ?? 'Next in ${_relativeShort(until)}';
     final local = nextRunLocalLabel(thread, now);

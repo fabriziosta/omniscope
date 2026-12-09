@@ -77,15 +77,36 @@ void main() {
       expect(summary, contains('Shared agent memory'));
       expect(summary, contains(b!.id));
 
+      final tagged = await repo.addFact(
+        'Cut losers fast on AAPL',
+        source: AgentMemorySource.agent,
+        tags: ['lesson', 'symbol:AAPL'],
+      );
+      expect(tagged!.tags, containsAll(['lesson', 'symbol:aapl']));
+      final focused = repo.toAgentSummary(
+        focusSymbols: const ['AAPL'],
+        limit: 2,
+      );
+      expect(focused, contains('Cut losers fast'));
+      expect(focused, contains('symbol:aapl'));
+      final queried = repo.toAgentSummary(query: 'etf', limit: 5);
+      expect(queried.toLowerCase(), contains('etf'));
+
       expect(await repo.removeFact(b.id), isTrue);
-      expect(repo.facts, hasLength(1));
       expect(await repo.removeFact('prefer etfs'), isTrue);
+      expect(repo.facts, hasLength(1));
+      expect(await repo.removeFact(tagged.id), isTrue);
       expect(repo.facts, isEmpty);
 
       for (var i = 0; i < AgentMemoryRepository.maxFacts + 5; i++) {
         await repo.addFact('Fact number $i');
       }
       expect(repo.facts, hasLength(AgentMemoryRepository.maxFacts));
+      final topK = repo.toAgentSummary(limit: AgentMemoryRepository.maxPromptFacts);
+      expect(
+        topK.split('\n').where((l) => l.startsWith('- ')).length,
+        AgentMemoryRepository.maxPromptFacts,
+      );
 
       final reloaded = AgentMemoryRepository(store: store);
       await reloaded.load();

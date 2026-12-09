@@ -49,6 +49,7 @@ void main() {
       expect(text, contains('History AAPL (1mo @ 1d): 20 bars'));
       expect(text, contains('change≈'));
       expect(text, contains('high≈'));
+      expect(text, contains('Technicals AAPL'));
       expect(text, contains('Recent closes'));
       // Last 15 of 20 → starts at day 6.
       expect(text, contains('2026-01-06'));

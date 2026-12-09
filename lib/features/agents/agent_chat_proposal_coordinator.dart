@@ -47,12 +47,15 @@ class AgentChatProposalCoordinator {
     bool autopilot = false,
     String? targetPortfolioId,
     bool acknowledgeDiversificationWarning = false,
+    bool acknowledgeStrategyWarning = false,
   }) =>
       _proposalActions.confirm(
         proposalId,
         autopilot: autopilot,
         targetPortfolioId: targetPortfolioId,
         acknowledgeDiversificationWarning: acknowledgeDiversificationWarning,
+        acknowledgeStrategyWarning: acknowledgeStrategyWarning,
+        expectedChatId: chatId,
       );
 
   Future<String?> dismissProposal(String proposalId) =>

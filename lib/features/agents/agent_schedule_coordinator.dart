@@ -13,9 +13,11 @@ import '../../data/agents/chat_models.dart';
 import '../../data/agents/chat_operation.dart';
 import '../../data/agents/chat_schedule.dart';
 import '../../data/agents/genkit/genkit_agent_runner.dart';
+import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/llm_runtime_settings.dart';
 import '../../data/agents/models.dart';
+import '../../data/agents/trade_proposal.dart';
 import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/fresh_market_data_client.dart';
@@ -31,7 +33,8 @@ import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/trading/trade_executor.dart';
 import 'agent_chat_controller.dart';
 
-/// Foreground-only scheduler: Runs due per-chat Schedules via orchestrator.
+/// Per-chat Schedule runner (UI poll while resumed; Android WorkManager when
+/// backgrounded / closed).
 class AgentScheduleCoordinator extends ChangeNotifier {
   AgentScheduleCoordinator({
     required this._agents,
@@ -130,13 +133,18 @@ class AgentScheduleCoordinator extends ChangeNotifier {
     }
   }
 
-  @visibleForTesting
-  void debugMarkResumed() {
+  /// Marks the coordinator resumed without starting the UI poll timer.
+  ///
+  /// Used by Android WorkManager headless ticks (and tests).
+  void markResumedForBackgroundTick() {
     if (_disposed) return;
     _resumed = true;
     _awaitingOpenReset = false;
     _wasTrulyBackgrounded = false;
   }
+
+  @visibleForTesting
+  void debugMarkResumed() => markResumedForBackgroundTick();
 
   @visibleForTesting
   void debugMarkAwaitingOpenReset() {
@@ -291,6 +299,62 @@ class AgentScheduleCoordinator extends ChangeNotifier {
       );
       activityEvents.add(runEvent);
 
+      var outcome = _ScheduleOutcome();
+      var failMessage = '';
+
+      void absorb(AgentChatSendResult result, {required String label}) {
+        _absorbScheduleResult(
+          result,
+          label: label,
+          symbol: symbol,
+          chatId: thread.chatId,
+          activityEvents: activityEvents,
+          onOk: (ok) {
+            outcome = outcome.merge(_ScheduleOutcome.fromSendOk(ok));
+          },
+          onFailMessage: (msg) => failMessage = msg,
+        );
+      }
+
+      // Phase A: re-validate deferred buy/sell for this chat+symbol.
+      final deferred = _proposals.deferredPendingForChatSymbol(
+        thread.chatId,
+        symbol,
+      );
+      if (deferred != null) {
+        if (_disposed || !_resumed) break;
+        if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
+
+        final revalidateWake =
+            AgentRolePrompts.scheduledTradeRevalidationUserPrompt(
+          symbol: symbol,
+          intervalLabel: intervalLabel,
+          sideLabel: deferred.side.label,
+          quantity: deferred.quantity,
+          rationale: deferred.rationale,
+          proposalId: deferred.id,
+          mandateSummary: mandateSummary,
+          index: i + 1,
+          total: total,
+        );
+        final revalidateResult = await controller.sendRun(
+          symbol: symbol,
+          roleId: 'intradayTrading',
+          content: revalidateWake,
+          freezeOperation: ChatOperation.investing,
+        );
+        absorb(revalidateResult, label: 'revalidation');
+        await _applyDeferredRevalidationOutcome(
+          chatId: thread.chatId,
+          deferred: deferred,
+          result: revalidateResult,
+          activityEvents: activityEvents,
+        );
+      }
+
+      if (_disposed || !_resumed) break;
+      if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
+
       final wake = AgentRolePrompts.scheduledRunUserPrompt(
         symbol: symbol,
         intervalLabel: intervalLabel,
@@ -302,35 +366,22 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         symbol: symbol,
         roleId: 'marketResearch',
         content: wake,
+        freezeOperation: ChatOperation.investing,
       );
-
-      var hasProposal = false;
-      var anyOk = false;
-      var failMessage = '';
-
-      void absorb(AgentChatSendResult result, {required String label}) {
-        _absorbScheduleResult(
-          result,
-          label: label,
-          symbol: symbol,
-          chatId: thread.chatId,
-          activityEvents: activityEvents,
-          onOk: (ok) {
-            anyOk = true;
-            if (ok.proposals.isNotEmpty ||
-                ok.proposal != null ||
-                ok.investInterestProposal != null) {
-              hasProposal = true;
-            }
-          },
-          onFailMessage: (msg) => failMessage = msg,
-        );
-      }
 
       absorb(researchResult, label: 'research');
 
       if (_disposed || !_resumed) break;
       if (!_chats.threadFor(thread.chatId).scheduleEnabled) break;
+
+      final stillDeferred = _proposals.deferredPendingForChatSymbol(
+        thread.chatId,
+        symbol,
+      );
+      final deferredSummary = stillDeferred == null
+          ? null
+          : '${stillDeferred.side.label} ${stillDeferred.quantity} '
+              '${stillDeferred.symbol} (${stillDeferred.id})';
 
       final tradeWake = AgentRolePrompts.scheduledTradeRunUserPrompt(
         symbol: symbol,
@@ -338,28 +389,105 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         mandateSummary: mandateSummary,
         index: i + 1,
         total: total,
+        deferredIntentSummary: deferredSummary,
       );
       final tradeResult = await controller.sendRun(
         symbol: symbol,
         roleId: 'intradayTrading',
         content: tradeWake,
+        freezeOperation: ChatOperation.investing,
       );
       absorb(tradeResult, label: 'trade check');
-
-      if (!hasProposal) {
-        notifications.add(
-          _scheduleNotification(
-            chatId: thread.chatId,
-            activityEventId: runEvent.id,
-            symbol: symbol,
-            anyOk: anyOk,
-            failMessage: failMessage,
-            okBody: 'Finished $symbol (research + trade check) — '
-                'open the chat to review.',
-          ),
+      if (stillDeferred != null) {
+        await _applyDeferredRevalidationOutcome(
+          chatId: thread.chatId,
+          deferred: stillDeferred,
+          result: tradeResult,
+          activityEvents: activityEvents,
         );
       }
+
+      notifications.add(
+        _scheduleOutcomeNotification(
+          chatId: thread.chatId,
+          activityEventId: runEvent.id,
+          symbol: symbol,
+          outcome: outcome,
+          failMessage: failMessage,
+          completedBody: 'Finished $symbol (research + trade check) — '
+              'open the chat to review.',
+          pendingBody: 'Needs Confirm for $symbol — open Agents to review.',
+          autopilotBody: 'Autopilot finished $symbol — open the chat to review.',
+        ),
+      );
     }
+  }
+
+  /// After a revalidation / trade-check turn: dismiss deferred on hold/withdraw,
+  /// or when a same-side immediate (non-deferred) reaffirm was created.
+  Future<void> _applyDeferredRevalidationOutcome({
+    required String chatId,
+    required TradeProposal deferred,
+    required AgentChatSendResult result,
+    required List<AgentActivityEvent> activityEvents,
+  }) async {
+    final live = _proposals.byId(deferred.id);
+    if (live == null || !live.isDeferredPending) return;
+
+    if (result is! AgentChatSendOk) return;
+
+    final proposals = result.proposals.isNotEmpty
+        ? result.proposals
+        : (result.proposal != null ? [result.proposal!] : const <TradeProposal>[]);
+
+    var reaffirmed = false;
+    var withdrew = false;
+    for (final p in proposals) {
+      if (p.id == deferred.id) continue;
+      if (p.symbol != deferred.symbol) continue;
+      if (p.side == TradeProposalSide.hold ||
+          (p.side != TradeProposalSide.hold && !p.riskApproved && p.quantity <= 0)) {
+        withdrew = true;
+      }
+      if (p.side == deferred.side &&
+          p.isActionable &&
+          !p.needsScheduleRevalidation) {
+        reaffirmed = true;
+      }
+      if (p.side == TradeProposalSide.hold) {
+        withdrew = true;
+      }
+    }
+
+    if (!reaffirmed && !withdrew) {
+      // No clear signal — leave deferred pending for a later tick.
+      return;
+    }
+
+    final dismissed = live.copyWith(status: TradeProposalStatus.dismissed);
+    await _proposals.upsert(dismissed);
+    activityEvents.add(
+      AgentActivityEvent(
+        id: AgentActivityEvent.newId(),
+        kind: AgentActivityKind.proposalDismissed,
+        roleId: live.roleId,
+        createdAt: DateTime.now().toUtc(),
+        exchangeId: live.exchangeId,
+        proposalId: live.id,
+        symbol: live.symbol,
+        summary: reaffirmed
+            ? 'Deferred ${live.operationSummaryLabel} superseded after revalidation'
+            : 'Deferred ${live.operationSummaryLabel} withdrawn after revalidation',
+      ),
+    );
+    await _chats.appendOperation(
+      chatId: chatId,
+      content: reaffirmed
+          ? 'Schedule recheck affirmed ${live.operationSummaryLabel} '
+              '· prior deferred intent closed'
+          : 'Schedule recheck withdrew ${live.operationSummaryLabel}',
+      proposalIds: [live.id],
+    );
   }
 
   Future<void> _runOpportunityBatch({
@@ -397,10 +525,10 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         symbol: symbol,
         roleId: 'marketResearch',
         content: wake,
+        freezeOperation: ChatOperation.opportunitySearch,
       );
 
-      var hasProposal = false;
-      var anyOk = false;
+      var outcome = _ScheduleOutcome();
       var failMessage = '';
       _absorbScheduleResult(
         result,
@@ -409,29 +537,24 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         chatId: thread.chatId,
         activityEvents: activityEvents,
         onOk: (ok) {
-          anyOk = true;
-          if (ok.proposals.isNotEmpty ||
-              ok.proposal != null ||
-              ok.investInterestProposal != null) {
-            hasProposal = true;
-          }
+          outcome = outcome.merge(_ScheduleOutcome.fromSendOk(ok));
         },
         onFailMessage: (msg) => failMessage = msg,
       );
 
-      if (!hasProposal) {
-        notifications.add(
-          _scheduleNotification(
-            chatId: thread.chatId,
-            activityEventId: runEvent.id,
-            symbol: symbol,
-            anyOk: anyOk,
-            failMessage: failMessage,
-            okBody: 'Finished $symbol (opportunity search) — '
-                'open the chat to review.',
-          ),
-        );
-      }
+      notifications.add(
+        _scheduleOutcomeNotification(
+          chatId: thread.chatId,
+          activityEventId: runEvent.id,
+          symbol: symbol,
+          outcome: outcome,
+          failMessage: failMessage,
+          completedBody: 'Finished $symbol (opportunity search) — '
+              'open the chat to review.',
+          pendingBody: 'Needs Confirm for $symbol — open Agents to review.',
+          autopilotBody: 'Autopilot finished $symbol — open the chat to review.',
+        ),
+      );
     }
   }
 
@@ -462,6 +585,7 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         symbol: '',
         roleId: 'marketsLiteracy',
         content: wake,
+        freezeOperation: ChatOperation.tutoring,
       );
       var anyOk = false;
       var failMessage = '';
@@ -475,14 +599,16 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         onFailMessage: (msg) => failMessage = msg,
       );
       notifications.add(
-        _scheduleNotification(
+        _scheduleOutcomeNotification(
           chatId: thread.chatId,
           activityEventId: runEvent.id,
           symbol: null,
-          anyOk: anyOk,
+          outcome: _ScheduleOutcome(anyOk: anyOk),
           failMessage: failMessage,
-          okBody: 'Finished Markets tutoring refresher — '
+          completedBody: 'Finished Markets tutoring refresher — '
               'open the chat to review.',
+          pendingBody: 'Needs Confirm — open Agents to review.',
+          autopilotBody: 'Autopilot finished tutoring — open the chat to review.',
         ),
       );
       return;
@@ -515,6 +641,7 @@ class AgentScheduleCoordinator extends ChangeNotifier {
         symbol: symbol,
         roleId: tutorRole,
         content: wake,
+        freezeOperation: ChatOperation.tutoring,
       );
 
       var anyOk = false;
@@ -530,13 +657,15 @@ class AgentScheduleCoordinator extends ChangeNotifier {
       );
 
       notifications.add(
-        _scheduleNotification(
+        _scheduleOutcomeNotification(
           chatId: thread.chatId,
           activityEventId: runEvent.id,
           symbol: symbol,
-          anyOk: anyOk,
+          outcome: _ScheduleOutcome(anyOk: anyOk),
           failMessage: failMessage,
-          okBody: 'Finished $symbol (tutoring) — open the chat to review.',
+          completedBody: 'Finished $symbol (tutoring) — open the chat to review.',
+          pendingBody: 'Needs Confirm for $symbol — open Agents to review.',
+          autopilotBody: 'Autopilot finished $symbol — open the chat to review.',
         ),
       );
     }
@@ -558,24 +687,52 @@ class AgentScheduleCoordinator extends ChangeNotifier {
     );
   }
 
-  AppNotification _scheduleNotification({
+  AppNotification _scheduleOutcomeNotification({
     required String chatId,
     required String activityEventId,
     required String? symbol,
-    required bool anyOk,
+    required _ScheduleOutcome outcome,
     required String failMessage,
-    required String okBody,
+    required String completedBody,
+    required String pendingBody,
+    required String autopilotBody,
   }) {
+    if (outcome.hasPendingConfirm) {
+      return AppNotification(
+        id: AppNotification.newId(),
+        kind: AppNotificationKind.scheduledProposalPending,
+        roleId: 'orchestrator',
+        createdAt: DateTime.now().toUtc(),
+        title: 'Needs confirm',
+        body: pendingBody,
+        symbol: symbol,
+        chatId: chatId,
+        activityEventId: activityEventId,
+      );
+    }
+    if (outcome.hasAutopilotDone) {
+      return AppNotification(
+        id: AppNotification.newId(),
+        kind: AppNotificationKind.scheduledAutopilotDone,
+        roleId: 'orchestrator',
+        createdAt: DateTime.now().toUtc(),
+        title: 'Autopilot',
+        body: autopilotBody,
+        symbol: symbol,
+        chatId: chatId,
+        activityEventId: activityEventId,
+      );
+    }
     return AppNotification(
       id: AppNotification.newId(),
-      kind: anyOk
+      kind: outcome.anyOk
           ? AppNotificationKind.scheduledRunCompleted
           : AppNotificationKind.scheduledRunFailed,
       roleId: 'orchestrator',
       createdAt: DateTime.now().toUtc(),
       title: 'Scheduled agent run',
-      body: anyOk
-          ? okBody
+      body: outcome.anyOk
+          ? completedBody
           : 'Run${symbol == null ? '' : ' for $symbol'} needs attention'
               '${failMessage.isEmpty ? '.' : ' · $failMessage'}',
       symbol: symbol,
@@ -647,6 +804,56 @@ class AgentScheduleCoordinator extends ChangeNotifier {
 
     await Future.wait(
       List.generate(_scheduleConcurrency, (_) => worker()),
+    );
+  }
+}
+
+class _ScheduleOutcome {
+  const _ScheduleOutcome({
+    this.anyOk = false,
+    this.hasPendingConfirm = false,
+    this.hasAutopilotDone = false,
+  });
+
+  final bool anyOk;
+  final bool hasPendingConfirm;
+  final bool hasAutopilotDone;
+
+  factory _ScheduleOutcome.fromSendOk(AgentChatSendOk ok) {
+    var pending = false;
+    var autopilot = false;
+    for (final p in ok.proposals) {
+      if (p.status == TradeProposalStatus.executed ||
+          p.status == TradeProposalStatus.confirmed) {
+        autopilot = true;
+      } else if (p.isActionable || p.status == TradeProposalStatus.pending) {
+        pending = true;
+      }
+    }
+    final ii = ok.investInterestProposal;
+    if (ii != null) {
+      if (ii.isActionable ||
+          ii.status == InvestInterestProposalStatus.pending) {
+        pending = true;
+      } else if (ii.status == InvestInterestProposalStatus.confirmed) {
+        autopilot = true;
+      }
+    }
+    return _ScheduleOutcome(
+      anyOk: true,
+      hasPendingConfirm: pending,
+      hasAutopilotDone: autopilot && !pending,
+    );
+  }
+
+  _ScheduleOutcome merge(_ScheduleOutcome other) {
+    final pending = hasPendingConfirm || other.hasPendingConfirm;
+    final autopilot = hasAutopilotDone || other.hasAutopilotDone;
+    return _ScheduleOutcome(
+      anyOk: anyOk || other.anyOk,
+      hasPendingConfirm: pending,
+      // Prefer pending Confirm over Autopilot-done when both appear in a batch.
+      hasAutopilotDone: autopilot && !pending,
     );
   }
 }

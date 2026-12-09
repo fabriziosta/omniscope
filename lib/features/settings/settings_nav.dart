@@ -76,6 +76,10 @@ extension SettingsNavSectionX on SettingsNavSection {
             ),
             SettingsNavSubsection(id: 'sharedMemory', title: 'Shared memory'),
             SettingsNavSubsection(id: 'schedule', title: 'Schedule'),
+            SettingsNavSubsection(
+              id: 'notifications',
+              title: 'Alerts & notifications',
+            ),
             SettingsNavSubsection(id: 'agentChats', title: 'Agent chats'),
             SettingsNavSubsection(
               id: 'tradeActivity',

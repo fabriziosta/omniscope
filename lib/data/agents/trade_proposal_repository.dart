@@ -67,6 +67,51 @@ class TradeProposalRepository extends ConfigListRepository<TradeProposal> {
     ];
   }
 
+  /// Deferred pending buy/sell for one chat (Schedule revalidation queue).
+  List<TradeProposal> deferredPendingForChat(String chatId) {
+    final id = chatId.trim();
+    if (id.isEmpty) return const [];
+    return [
+      for (final p in items)
+        if (p.chatId == id && p.isDeferredPending) p,
+    ];
+  }
+
+  /// Deferred pending for one chat + symbol (at most one after supersede).
+  TradeProposal? deferredPendingForChatSymbol(String chatId, String symbol) {
+    final id = chatId.trim();
+    final sym = symbol.trim().toUpperCase();
+    if (id.isEmpty || sym.isEmpty) return null;
+    for (final p in items) {
+      if (p.chatId == id &&
+          p.symbol == sym &&
+          p.isDeferredPending) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  /// Dismiss other deferred pendings for the same chat+symbol (keep [keepId]).
+  Future<List<TradeProposal>> supersedeDeferredPending({
+    required String chatId,
+    required String symbol,
+    required String keepId,
+  }) async {
+    final id = chatId.trim();
+    final sym = symbol.trim().toUpperCase();
+    if (id.isEmpty || sym.isEmpty) return const [];
+    final dismissed = <TradeProposal>[];
+    for (final p in List<TradeProposal>.from(items)) {
+      if (p.chatId != id || p.symbol != sym || p.id == keepId) continue;
+      if (!p.isDeferredPending) continue;
+      final next = p.copyWith(status: TradeProposalStatus.dismissed);
+      await upsert(next);
+      dismissed.add(next);
+    }
+    return dismissed;
+  }
+
   /// Hard-removes every proposal owned by [chatId]. Returns removed ids.
   Future<List<String>> deleteForChat(String chatId) async {
     final id = chatId.trim();

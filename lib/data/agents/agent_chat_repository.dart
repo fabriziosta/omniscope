@@ -6,6 +6,7 @@ import '../settings/user_config_migrations.dart';
 import '../settings/user_config_store.dart';
 import 'agent_app_settings.dart';
 import 'chat_agent_settings.dart';
+import 'chat_context_summary.dart';
 import 'chat_models.dart';
 import 'chat_operation.dart';
 import 'models.dart';
@@ -917,6 +918,24 @@ class AgentChatRepository extends ChangeNotifier {
     String? titleIfEmpty,
   }) async {
     final existing = _state.threadFor(chatId);
+    final toFold = ChatContextSummary.messagesToFold(
+      before: existing.messages,
+      next: message,
+      alreadyFoldedIds: existing.contextSummaryFoldedIds,
+      maxPersist: maxMessagesPerThread,
+    );
+    var contextSummary = existing.contextSummary;
+    var foldedIds = existing.contextSummaryFoldedIds;
+    if (toFold.isNotEmpty) {
+      contextSummary = ChatContextSummary.merge(
+        existing: contextSummary,
+        candidates: toFold,
+      );
+      foldedIds = ChatContextSummary.mergeFoldedIds(
+        existing: foldedIds,
+        folded: toFold,
+      );
+    }
     var messages = List<AgentChatMessage>.from(existing.messages)..add(message);
     if (messages.length > maxMessagesPerThread) {
       messages = messages.sublist(messages.length - maxMessagesPerThread);
@@ -937,6 +956,8 @@ class AgentChatRepository extends ChangeNotifier {
       messages: messages,
       // Prefer the message stamp so sidebar order follows lastActivityAt.
       updatedAt: message.createdAt.toUtc(),
+      contextSummary: contextSummary,
+      contextSummaryFoldedIds: foldedIds,
     );
     _state = _state.withThread(thread);
     await _persist();
@@ -956,6 +977,8 @@ class AgentChatRepository extends ChangeNotifier {
     _state = _state.withThread(
       existing.copyWith(
         messages: const [],
+        contextSummary: '',
+        contextSummaryFoldedIds: const [],
         updatedAt: DateTime.now().toUtc(),
       ),
     );

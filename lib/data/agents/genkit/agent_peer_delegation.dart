@@ -1,3 +1,4 @@
+import '../chat_operation.dart';
 import '../trade_proposal.dart';
 
 /// In-process Genkit agent names + orchestrator delegation helpers (no HTTP).
@@ -33,6 +34,84 @@ abstract final class AgentPeerDelegation {
     'marketResearch',
     'portfolioGuide',
   ];
+
+  /// Specialty role ids the orchestrator may delegate to for this chat turn.
+  ///
+  /// Intersects [availableRoleIds] with an Operation / launch-intent ACL so
+  /// Genkit `agents()` only exposes peers that match chat strategy. Unset /
+  /// freeform keeps the full catalog.
+  static List<String> orchestratorPeerRoleIds({
+    required Iterable<String> availableRoleIds,
+    ChatOperation operation = ChatOperation.unset,
+    String? activityRoleId,
+  }) {
+    final available = <String>[
+      for (final id in availableRoleIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    ];
+    if (available.isEmpty) return const [];
+
+    final activity = activityRoleId?.trim() ?? '';
+    final allowTrade = activity == 'intradayTrading' ||
+        operation == ChatOperation.investing;
+
+    List<String> wanted;
+    if (activity == 'intradayTrading' ||
+        operation == ChatOperation.investing) {
+      wanted = [
+        'intradayTrading',
+        'marketResearch',
+        'portfolioGuide',
+      ];
+    } else if (activity == 'marketResearch' ||
+        operation == ChatOperation.opportunitySearch) {
+      wanted = [
+        'marketResearch',
+        'portfolioGuide',
+        if (allowTrade) 'intradayTrading',
+      ];
+    } else if (activity == 'marketsLiteracy' ||
+        activity == 'cryptoSpotGuide' ||
+        operation == ChatOperation.tutoring) {
+      wanted = [
+        if (activity == 'cryptoSpotGuide') 'cryptoSpotGuide',
+        if (activity == 'marketsLiteracy' || activity.isEmpty)
+          'marketsLiteracy',
+        if (activity.isEmpty) 'cryptoSpotGuide',
+      ];
+    } else if (activity == 'liveBalanceExplainer') {
+      wanted = ['liveBalanceExplainer', 'portfolioGuide'];
+    } else if (activity == 'portfolioGuide') {
+      wanted = ['portfolioGuide', 'marketResearch'];
+    } else if (operation == ChatOperation.other && activity.isEmpty) {
+      // Keep full catalog for ambiguous "other" chats so users can pivot.
+      return List<String>.unmodifiable(available);
+    } else {
+      return List<String>.unmodifiable(available);
+    }
+
+    final seen = <String>{};
+    final out = <String>[];
+    for (final id in wanted) {
+      if (!available.contains(id) || !seen.add(id)) continue;
+      out.add(id);
+    }
+    // Fall back to full catalog if ACL filtered everything (misconfigured).
+    if (out.isEmpty) return List<String>.unmodifiable(available);
+    return List<String>.unmodifiable(out);
+  }
+
+  /// Whether [toolOutputs] include a nested/orchestrator handoff to [roleId].
+  static bool hasDelegatedTo(
+    Iterable<({String toolName, Object? output})> toolOutputs,
+    String roleId,
+  ) {
+    final target = delegateToolName(roleId);
+    for (final item in toolOutputs) {
+      if (item.toolName.trim() == target) return true;
+    }
+    return false;
+  }
 
   /// Registry description for a specialty (manifest description + handoff).
   static String peerDescription({

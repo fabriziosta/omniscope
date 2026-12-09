@@ -12,7 +12,6 @@ import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/chat_schedule.dart';
 import '../../data/agents/agent_memory_repository.dart';
-import '../../data/agents/agent_pnl_service.dart';
 import '../../data/agents/agent_role_prompts.dart';
 import '../../data/agents/agents_repository.dart';
 import '../../data/agents/genkit/genkit_agent_runner.dart';
@@ -31,37 +30,18 @@ import '../../data/settings/favorites_repository.dart';
 import '../../data/settings/settings_listen_keys.dart';
 import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/trading/trade_executor.dart';
-import '../../widgets/agent_pnl_strip.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
-import '../../widgets/portfolio_picker_dialog.dart';
 import '../../widgets/subscreen_app_bar.dart';
 import 'agent_chat_bubble.dart';
 import 'agent_chat_controller.dart';
 import 'agent_schedule_coordinator.dart';
 import 'agent_starter_chips.dart';
 import 'agent_chat_options_menu.dart';
-
-String _tradeProposalActivityFingerprint(
-  List<TradeProposal> proposals,
-  String chatId,
-) {
-  final buf = StringBuffer('$chatId:${proposals.length}');
-  for (final p in proposals) {
-    if (p.chatId != chatId) continue;
-    buf
-      ..write('|')
-      ..write(p.id)
-      ..write(':')
-      ..write(p.status.index)
-      ..write(':')
-      ..write(p.symbol);
-  }
-  return buf.toString();
-}
+import 'chat_activity_overview.dart';
 
 class AgentChatScreen extends StatelessWidget {
   const AgentChatScreen({
@@ -458,20 +438,46 @@ class _AgentChatViewState extends State<_AgentChatView> {
 
   Future<void> _confirmProposal(TradeProposal proposal) async {
     final controller = context.read<AgentChatController>();
-    String? targetId = controller.resolveConfirmPortfolioId();
-    if (targetId == null) {
-      targetId = await showPortfolioPickerDialog(
+    if (!controller.hasTradableExchange) {
+      showAppToast(
         context,
-        venues: controller.tradableVenues,
+        description: 'No tradable portfolio available.',
+        destructive: true,
       );
-      if (targetId == null || !mounted) return;
+      return;
     }
-    String label = targetId;
-    for (final v in controller.tradableVenues) {
-      if (v.id == targetId) {
-        label = v.displayName;
-        break;
-      }
+    final targetId = controller.linkedPortfolioId();
+    final label = controller.portfolioDisplayName(targetId);
+    var acknowledgeStrategy = false;
+    final strategyBits = <String>[
+      if (proposal.needsScheduleRevalidation)
+        'This order is deferred to Schedule revalidation.',
+      if (!proposal.riskApproved)
+        'The agent did not risk-approve this trade.',
+    ];
+    if (strategyBits.isNotEmpty) {
+      if (!mounted) return;
+      final proceed = await showAppDialog<bool>(
+        context: context,
+        builder: (context) => ShadDialog.alert(
+          title: const Text('Strategy warning'),
+          description: Text(
+            '${strategyBits.join('\n')}\n\nConfirm anyway for $label?',
+          ),
+          actions: [
+            ShadButton.outline(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ShadButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+      acknowledgeStrategy = true;
     }
     final warning = await controller.evaluateDiversificationRails(
       proposal,
@@ -507,6 +513,7 @@ class _AgentChatViewState extends State<_AgentChatView> {
       proposal.id,
       targetPortfolioId: targetId,
       acknowledgeDiversificationWarning: acknowledgeDiversification,
+      acknowledgeStrategyWarning: acknowledgeStrategy,
     );
     if (!mounted) return;
     if (err != null) {
@@ -570,7 +577,6 @@ class _AgentChatViewState extends State<_AgentChatView> {
               onScrollToBottom: _scrollChatToBottom,
             ),
             _AgentChatStatusHint(chatId: widget.chatId),
-            _AgentChatPnlStrip(chatId: widget.chatId),
             Expanded(
               child: _AgentChatMessageArea(
                 chatId: widget.chatId,
@@ -662,6 +668,21 @@ class _AgentChatAppBar extends StatelessWidget {
               ),
             ),
           ],
+          AppTooltip(
+            message: 'P&L & pending',
+            wrapDetector: true,
+            child: ShadButton.ghost(
+              width: 44,
+              height: 44,
+              padding: EdgeInsets.zero,
+              onPressed: () => showChatActivityOverview(context, thread),
+              child: Icon(
+                LucideIcons.circleDollarSign,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
           AgentChatOptionsMenu(
             thread: thread,
             onDeleted: onDeleted,
@@ -747,38 +768,6 @@ class _AgentChatStatusHintState extends State<_AgentChatStatusHint> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Text(copy, style: theme.textTheme.muted),
-    );
-  }
-}
-
-class _AgentChatPnlStrip extends StatelessWidget {
-  const _AgentChatPnlStrip({required this.chatId});
-
-  final String chatId;
-
-  @override
-  Widget build(BuildContext context) {
-    context.select<TradeProposalRepository, String>(
-      (r) => _tradeProposalActivityFingerprint(r.proposals, chatId),
-    );
-    final proposals = context.read<TradeProposalRepository>().proposals;
-    final symbol = AgentPnlService.latestFilledSymbolForChat(
-      proposals: proposals,
-      chatId: chatId,
-    );
-    if (symbol == null) return const SizedBox.shrink();
-    final summary = AgentPnlService.summaryForChatSymbol(
-      proposals: proposals,
-      chatId: chatId,
-      symbol: symbol,
-    );
-    if (!summary.hasActivity) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: AgentPnlStrip(
-        summary: summary,
-        leading: 'This chat',
-      ),
     );
   }
 }

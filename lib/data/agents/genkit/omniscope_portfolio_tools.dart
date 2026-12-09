@@ -1,7 +1,11 @@
 import 'package:genkit/genkit.dart';
 
+import '../../venues/data_source_operations.dart';
 import '../agent_pnl_service.dart';
+import '../agent_position_sizing.dart';
+import '../agent_trade_journal.dart';
 import '../market_context_builder.dart';
+import 'agent_tool_registry.dart';
 import 'omniscope_agent_tool_helpers.dart';
 import 'omniscope_agent_tools.dart';
 
@@ -165,9 +169,10 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
   );
 
   final getAgentPnl = ai.defineTool(
-    name: 'getAgentPnl',
+    name: AgentToolIds.getAgentPnl,
     description:
-        'Read realized profit/loss for agent fills on a symbol. '
+        'Read realized (and mark-to-market unrealized when open qty) '
+        'profit/loss for agent fills on a symbol. '
         'Input: {"symbol":"AAPL"} for this chat, or '
         '{"symbol":"AAPL","roleId":"intradayTrading"} for a specialty '
         'lifetime rollup. In-app agent fill P&L — not a substitute for '
@@ -183,7 +188,7 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
         return .response('Provide a symbol, e.g. {"symbol":"AAPL"}.');
       }
       final roleId = (map['roleId'] as String? ?? '').trim();
-      final AgentPnlSummary summary;
+      AgentPnlSummary summary;
       if (roleId.isNotEmpty) {
         summary = AgentPnlService.summaryForRoleSymbol(
           proposals: deps.tradeProposals,
@@ -210,11 +215,167 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
           '${roleId.isNotEmpty ? ' ($roleId)' : ' in this chat'}.',
         );
       }
+      if (summary.openBuyQty > 0) {
+        summary = await AgentPnlService.withUnrealized(
+          summary: summary,
+          proposals: deps.tradeProposals,
+          marketData: deps.marketData,
+          chatId: roleId.isEmpty ? deps.chatId : null,
+          roleId: roleId.isEmpty ? null : roleId,
+        );
+      }
       return .response(
         '${summary.toPlainLine()} '
         '(buy notional ${summary.buyNotional.toStringAsFixed(2)}, '
         'sell notional ${summary.sellNotional.toStringAsFixed(2)}, '
         '${summary.fillCount} fills). Do not invent fills beyond this.',
+      );
+    },
+  );
+
+  final getTradeJournal = ai.defineTool(
+    name: AgentToolIds.getTradeJournal,
+    description:
+        'Recent executed agent fills for this chat (action, qty, fill, '
+        'rationale snippet, realized P&L when known). '
+        'Input: {} or {"symbol":"AAPL"} and optional {"limit":12}.',
+    inputSchema: inputSchema,
+    fn: (input, _) async {
+      final chatId = deps.chatId?.trim() ?? '';
+      if (chatId.isEmpty) {
+        return .response('No chat context for trade journal.');
+      }
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final symbols = OmniscopeAgentToolHelpers.readSymbols(input);
+      final symbol = symbols.isNotEmpty
+          ? symbols.first
+          : (map['symbol'] as String? ?? '').trim().toUpperCase();
+      final limitRaw = map['limit'];
+      final limit = limitRaw is num
+          ? limitRaw.toInt()
+          : int.tryParse(limitRaw?.toString() ?? '') ??
+              AgentTradeJournal.maxDefaultEntries;
+      return .response(
+        AgentTradeJournal.format(
+          proposals: deps.tradeProposals,
+          chatId: chatId,
+          symbol: symbol.isEmpty ? null : symbol,
+          limit: limit,
+        ),
+      );
+    },
+  );
+
+  final sizePosition = ai.defineTool(
+    name: AgentToolIds.sizePosition,
+    description:
+        'Suggest a buy/sell quantity from Practice cash/holdings, quote, '
+        'optional risk_pct + stop_distance, and Mandate max notional. '
+        'Does not place an order. Input: '
+        '{"symbol":"AAPL","side":"buy","risk_pct":1,"stop_distance":2} '
+        'or {"symbol":"BTC_USD","side":"buy","max_notional":250}.',
+    inputSchema: inputSchema,
+    fn: (input, _) async {
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final symbols = OmniscopeAgentToolHelpers.readSymbols(input);
+      final symbol = symbols.isNotEmpty
+          ? symbols.first
+          : (map['symbol'] as String? ?? '').trim().toUpperCase();
+      if (symbol.isEmpty) {
+        return .response('Provide symbol.');
+      }
+      final side = (map['side'] ?? map['action'] ?? 'buy')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final riskPct = _readDouble(map['risk_pct'] ?? map['riskPct']);
+      final stopDistance =
+          _readDouble(map['stop_distance'] ?? map['stopDistance']);
+      final maxNotional =
+          _readDouble(map['max_notional'] ?? map['maxNotional']);
+      try {
+        final quotes = await deps.marketData.getQuotes([symbol]);
+        if (quotes.isEmpty || quotes.first.price <= 0) {
+          return .response('No usable quote for $symbol.');
+        }
+        final preferred = deps.preferredPortfolioId?.trim();
+        final practice = (preferred != null &&
+                preferred.isNotEmpty &&
+                deps.practiceFor?.call(preferred) != null)
+            ? deps.practiceFor!(preferred)
+            : deps.practice;
+        final suggestion = AgentPositionSizing.suggest(
+          symbol: symbol,
+          side: side,
+          price: quotes.first.price,
+          practice: practice,
+          mandate: deps.mandate,
+          riskPct: riskPct,
+          stopDistance: stopDistance,
+          maxNotionalOverride: maxNotional,
+        );
+        if (suggestion == null) {
+          return .response(
+            'Could not size position (need side buy|sell and a valid price).',
+          );
+        }
+        return .response(suggestion.toPlainLine());
+      } catch (e) {
+        return .response('sizePosition failed: $e');
+      }
+    },
+  );
+
+  final getPendingOrders = ai.defineTool(
+    name: AgentToolIds.getPendingOrders,
+    description:
+        'List pending Confirm / deferred trade proposals for this chat '
+        '(symbol, side, qty, risk flag, defer_to_schedule, created time). '
+        'In-app Confirm queue only — not exchange resting limit orders. '
+        'Input: {} or optional {"limit":8}.',
+    inputSchema: inputSchema,
+    fn: (input, _) async {
+      final chatId = deps.chatId?.trim() ?? '';
+      if (chatId.isEmpty) {
+        return .response('No chat context for pending orders.');
+      }
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final limitRaw = map['limit'];
+      final limit = limitRaw is num
+          ? limitRaw.toInt()
+          : int.tryParse(limitRaw?.toString() ?? '') ?? 8;
+      return .response(
+        AgentPnlService.formatPendingOrders(
+          proposals: deps.tradeProposals,
+          chatId: chatId,
+          maxLines: limit,
+        ),
+      );
+    },
+  );
+
+  final getDataSourceOperations = ai.defineTool(
+    name: AgentToolIds.getDataSourceOperations,
+    description:
+        'List in-app operations per market provider, Practice book, and '
+        'live venue (quotes, live balances, market buy/sell, schedule '
+        'buy/sell recheck). Fills only target this chat\'s Autopilot '
+        'portfolio (Practice by default). Practice books always allow '
+        'market buy/sell without live credentials. Call before assuming a '
+        'fill path is available. No input required. Do not invent '
+        'operations not listed.',
+    inputSchema: inputSchema,
+    fn: (input, _) async {
+      final resolve = deps.getDataSourceOperations;
+      if (resolve == null) {
+        return .response(
+          'Data source operations are not available this turn. '
+          'Practice market buy/sell (and schedule recheck when Schedule is '
+          'on for an Investing chat) remain available without live venues.',
+        );
+      }
+      return .response(
+        DataSourceOperationsCatalog.toAgentSummary(resolve()),
       );
     },
   );
@@ -226,5 +387,14 @@ List<Tool<dynamic, dynamic>> defineOmniscopePortfolioTools(
     getMandate,
     getPortfolioDiversification,
     getAgentPnl,
+    getTradeJournal,
+    getPendingOrders,
+    sizePosition,
+    getDataSourceOperations,
   ];
+}
+
+double? _readDouble(Object? raw) {
+  if (raw is num) return raw.toDouble();
+  return double.tryParse(raw?.toString() ?? '');
 }

@@ -263,7 +263,7 @@ class AgentConnection {
   final int autopilotMaxOpenProposals;
 
   /// When true, the in-app scheduler Runs symbols on [scheduleInterval]
-  /// while Omniscope is open (foreground only).
+  /// while Omniscope is open (Android may also run via WorkManager).
   final bool scheduleEnabled;
 
   final AgentScheduleInterval scheduleInterval;

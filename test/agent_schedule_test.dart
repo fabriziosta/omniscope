@@ -12,8 +12,10 @@ import 'package:omniscope/data/agents/invest_interest_proposal_repository.dart';
 import 'package:omniscope/data/agents/chat_models.dart';
 import 'package:omniscope/data/agents/chat_operation.dart';
 import 'package:omniscope/data/agents/chat_schedule.dart';
+import 'package:omniscope/data/agents/trade_proposal.dart';
 import 'package:omniscope/data/agents/trade_proposal_repository.dart';
 import 'package:omniscope/data/crypto/crypto_exchange_registry.dart';
+import 'package:omniscope/data/notifications/app_notification.dart';
 import 'package:omniscope/data/notifications/app_notification_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_repository.dart';
 import 'package:omniscope/data/portfolio/portfolio_settings_repository.dart';
@@ -420,6 +422,37 @@ void main() {
   });
 
   group('ChatOperation', () {
+    test('resolveNext freezes Investing across research tick', () {
+      expect(
+        ChatOperationX.resolveNext(
+          prior: ChatOperation.investing,
+          computed: ChatOperation.opportunitySearch,
+          freeze: ChatOperation.investing,
+        ),
+        ChatOperation.investing,
+      );
+      expect(
+        ChatOperationX.resolveNextRoleId(
+          prior: ChatOperation.investing,
+          priorRoleId: 'intradayTrading',
+          next: ChatOperation.investing,
+          computedRoleId: 'marketResearch',
+          freeze: ChatOperation.investing,
+        ),
+        'intradayTrading',
+      );
+    });
+
+    test('resolveNext keeps schedulable when computed is other', () {
+      expect(
+        ChatOperationX.resolveNext(
+          prior: ChatOperation.opportunitySearch,
+          computed: ChatOperation.other,
+        ),
+        ChatOperation.opportunitySearch,
+      );
+    });
+
     test('fromDelegatedRoleIds priority Investing > Opportunity > Tutoring', () {
       expect(
         ChatOperationX.fromDelegatedRoleIds(const ['intradayTrading']),
@@ -595,11 +628,14 @@ void main() {
           AgentChatRepository chats,
           AppNotificationRepository notifications,
           InvestInterestProposalRepository investInterest,
+          TradeProposalRepository proposals,
           AgentAppSettings agentApp,
           ValueGetter<int> agentCalls,
           List<String> wakeMessages,
         })> harness({
       String Function(String lastUser)? replyFor,
+      List<Map<String, dynamic>> Function(String lastUser)?
+          delegatedTradeJsonListFor,
     }) async {
       final store = await memoryConfig();
       final roles = AgentRoleCatalog.parse(_manifestFixture);
@@ -645,6 +681,7 @@ void main() {
             if (replyFor != null) return replyFor(lastUser);
             return 'Scheduled brief';
           },
+          delegatedTradeJsonListFor: delegatedTradeJsonListFor,
         ),
         tradeExecutor: RoutingTradeExecutor(
           cryptoRegistry: const CryptoExchangeRegistry([]),
@@ -675,6 +712,7 @@ void main() {
         chats: chats,
         notifications: notifications,
         investInterest: investInterest,
+        proposals: proposals,
         agentApp: agentApp,
         agentCalls: () => calls,
         wakeMessages: wakeMessages,
@@ -746,6 +784,26 @@ void main() {
       expect(text, contains('Trade check for MSFT.'));
       expect(text, contains('fenced trade JSON'));
       expect(text, contains('Mandate: goal=learn'));
+      expect(text, contains('getDataSourceOperations'));
+    });
+
+    test('scheduledTradeRevalidationUserPrompt re-checks deferred intent', () {
+      final text = AgentRolePrompts.scheduledTradeRevalidationUserPrompt(
+        symbol: 'aapl',
+        intervalLabel: '1h',
+        sideLabel: 'Buy',
+        quantity: 2,
+        rationale: 'dip buy',
+        proposalId: 'tp_1',
+        mandateSummary: 'Mandate: goal=learn',
+        index: 1,
+        total: 1,
+      );
+      expect(text, contains('Scheduled trade revalidation'));
+      expect(text, contains('Re-check deferred Buy 2 AAPL'));
+      expect(text, contains('proposal tp_1'));
+      expect(text, contains('defer_to_schedule=false'));
+      expect(text, contains('action=hold'));
     });
 
     test('runs due focus symbols when resumed', () async {
@@ -787,12 +845,22 @@ void main() {
       h.coord.dispose();
     });
 
-    test('skips Activity Alerts when a pending proposal is created', () async {
+    test('enqueues Needs confirm when a pending proposal is created', () async {
+      // Invest interest only via proposeInvestInterestDiff tool — schedule
+      // Needs-confirm coverage uses trading delegation JSON instead.
       final h = await harness(
-        replyFor: (_) =>
-            'Review done.\n\n```json\n'
-            '{"type":"invest_interest","add":["NVDA"],"rationale":"Add growth name"}\n'
-            '```\n',
+        delegatedTradeJsonListFor: (lastUser) {
+          if (!lastUser.contains('Trade check')) return const [];
+          return [
+            {
+              'ticker': 'NVDA',
+              'action': 'buy',
+              'quantity': 1,
+              'rationale': 'Add growth name',
+              'risk_approved': true,
+            },
+          ];
+        },
       );
       await enableScheduleChat(h, focus: const ['AAPL']);
 
@@ -801,8 +869,119 @@ void main() {
       await h.coord.tick(now: now);
 
       expect(h.agentCalls(), 2);
-      expect(h.investInterest.pendingActionable, isNotEmpty);
-      expect(h.notifications.active, isEmpty);
+      expect(h.proposals.pendingActionable, isNotEmpty);
+      expect(h.notifications.active, hasLength(1));
+      expect(
+        h.notifications.active.single.kind,
+        AppNotificationKind.scheduledProposalPending,
+      );
+
+      h.coord.dispose();
+    });
+
+    test('revalidates deferred buy then withdraws on hold', () async {
+      final h = await harness(
+        delegatedTradeJsonListFor: (lastUser) {
+          if (lastUser.contains('revalidation')) {
+            return [
+              {
+                'ticker': 'AAPL',
+                'action': 'hold',
+                'quantity': 0,
+                'rationale': 'thesis broken',
+                'risk_approved': false,
+                'defer_to_schedule': false,
+              },
+            ];
+          }
+          return const [];
+        },
+      );
+      final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      final deferred = TradeProposal.fromLlmJson(
+        {
+          'ticker': 'AAPL',
+          'action': 'buy',
+          'quantity': 1,
+          'rationale': 'wait for recheck',
+          'risk_approved': true,
+          'defer_to_schedule': true,
+        },
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+        chatId: id,
+      );
+      await h.proposals.upsert(deferred);
+      expect(h.proposals.deferredPendingForChatSymbol(id, 'AAPL'), isNotNull);
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 8, 15, 10);
+      await h.coord.tick(now: now);
+
+      // revalidation + research + trade check
+      expect(h.agentCalls(), 3);
+      expect(h.wakeMessages[0], contains('Scheduled trade revalidation'));
+      expect(h.wakeMessages[1], contains('Investigate AAPL.'));
+      expect(h.wakeMessages[2], contains('Trade check for AAPL.'));
+      expect(
+        h.proposals.byId(deferred.id)?.status,
+        TradeProposalStatus.dismissed,
+      );
+      expect(h.proposals.deferredPendingForChatSymbol(id, 'AAPL'), isNull);
+
+      h.coord.dispose();
+    });
+
+    test('revalidates deferred buy then reaffirms for immediate fill path',
+        () async {
+      final h = await harness(
+        delegatedTradeJsonListFor: (lastUser) {
+          if (lastUser.contains('revalidation')) {
+            return [
+              {
+                'ticker': 'AAPL',
+                'action': 'buy',
+                'quantity': 2,
+                'rationale': 'still valid',
+                'risk_approved': true,
+                'defer_to_schedule': false,
+              },
+            ];
+          }
+          return const [];
+        },
+      );
+      final id = await enableScheduleChat(h, focus: const ['AAPL']);
+      final deferred = TradeProposal.fromLlmJson(
+        {
+          'ticker': 'AAPL',
+          'action': 'buy',
+          'quantity': 1,
+          'rationale': 'wait for recheck',
+          'risk_approved': true,
+          'defer_to_schedule': true,
+        },
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+        chatId: id,
+      );
+      await h.proposals.upsert(deferred);
+
+      h.coord.debugMarkResumed();
+      final now = DateTime.utc(2026, 8, 16, 10);
+      await h.coord.tick(now: now);
+
+      expect(h.agentCalls(), 3);
+      expect(
+        h.proposals.byId(deferred.id)?.status,
+        TradeProposalStatus.dismissed,
+      );
+      final affirmed = h.proposals.pendingActionable
+          .where((p) => p.chatId == id && p.symbol == 'AAPL')
+          .toList();
+      expect(affirmed, isNotEmpty);
+      expect(affirmed.first.needsScheduleRevalidation, isFalse);
+      expect(affirmed.first.quantity, 2);
 
       h.coord.dispose();
     });

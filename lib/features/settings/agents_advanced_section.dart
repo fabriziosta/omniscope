@@ -14,6 +14,7 @@ import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/notifications/app_notification_repository.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
+import 'notifications_section.dart';
 import 'settings_option_tiles.dart';
 
 /// Settings → Agents: shared memory, Schedule help, and local clear/reset.
@@ -76,6 +77,8 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
                   '(${AgentChatRepository.maxScheduleEnabledChats} max).',
           style: theme.textTheme.large,
         ),
+        const SizedBox(height: 28),
+        NotificationsSectionBody(subsectionKeys: subsectionKeys),
         const SizedBox(height: 28),
         SettingsSubsectionLabel(
           'Agent chats',
@@ -362,8 +365,16 @@ class _MemoryFactRow extends StatelessWidget {
                 children: [
                   Text(fact.text, style: theme.textTheme.small),
                   const SizedBox(height: 4),
-                  ShadBadge.secondary(
-                    child: Text(fact.source.label),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      ShadBadge.secondary(
+                        child: Text(fact.source.label),
+                      ),
+                      for (final tag in fact.tags)
+                        ShadBadge.secondary(child: Text(tag)),
+                    ],
                   ),
                 ],
               ),

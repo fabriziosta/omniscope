@@ -7,8 +7,10 @@ import '../../data/market/equity_data_source.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../data/trading/broker_exchange_registry.dart';
+import '../../data/venues/data_source_operations.dart';
 import '../../data/venues/venue_catalog.dart';
 import '../../data/venues/venue_credential_schema.dart';
+import '../../data/venues/venue_kind.dart';
 import 'settings_option_tiles.dart';
 import 'venue_credentials_editor.dart';
 
@@ -35,7 +37,7 @@ class DataSourcesSectionBody extends StatelessWidget {
           key: subsectionKeys?['marketProviders'],
           description:
               'Choose which sources fetch indices, ETFs, and stocks. '
-              'More providers can be added later.',
+              'Operations chips show what each source can do in-app.',
         ),
         const SizedBox(height: 8),
         if (equityRegistry.all.isEmpty)
@@ -43,18 +45,25 @@ class DataSourcesSectionBody extends StatelessWidget {
         else
           for (var i = 0; i < equityRegistry.all.length; i++) ...[
             if (i > 0) const SizedBox(height: settingsOptionGap),
-            SettingsDataSourceToggleTile(
-              title: equityRegistry.all[i].source.displayName,
-              subtitle: equityRegistry.all[i].source.description.isEmpty
-                  ? 'Equities market data'
-                  : equityRegistry.all[i].source.description,
-              enabled: settings.isMarketEnabled(
-                equityRegistry.all[i].source.id,
-              ),
-              onChanged: (value) => settings.setMarketEnabled(
-                equityRegistry.all[i].source.id,
-                value,
-              ),
+            Builder(
+              builder: (context) {
+                final source = equityRegistry.all[i].source;
+                final enabled = settings.isMarketEnabled(source.id);
+                final ops = DataSourceOperationsCatalog.forMarketProvider(
+                  source: source,
+                  enabled: enabled,
+                ).operations;
+                return SettingsDataSourceToggleTile(
+                  title: source.displayName,
+                  subtitle: source.description.isEmpty
+                      ? 'Equities market data'
+                      : source.description,
+                  enabled: enabled,
+                  operations: ops,
+                  onChanged: (value) =>
+                      settings.setMarketEnabled(source.id, value),
+                );
+              },
             ),
           ],
         const SizedBox(height: settingsSectionGap),
@@ -63,7 +72,8 @@ class DataSourcesSectionBody extends StatelessWidget {
           key: subsectionKeys?['cryptoVenues'],
           description:
               'Choose which exchanges appear under Markets and supply live '
-              'quotes. Credentials below unlock Live balances and trading.',
+              'quotes. Credentials below unlock Live balances and trading. '
+              'Practice books always support market buy/sell for agents.',
         ),
         const SizedBox(height: 8),
         if (cryptoRegistry.exchanges.isEmpty)
@@ -74,18 +84,25 @@ class DataSourcesSectionBody extends StatelessWidget {
         else
           for (var i = 0; i < cryptoRegistry.exchanges.length; i++) ...[
             if (i > 0) const SizedBox(height: settingsOptionGap),
-            SettingsDataSourceToggleTile(
-              title: cryptoRegistry.exchanges[i].exchange.displayName,
-              subtitle:
-                  '${cryptoRegistry.exchanges[i].exchange.defaultSymbols.length} '
-                  'default pairs',
-              enabled: settings.isCryptoEnabled(
-                cryptoRegistry.exchanges[i].exchange.id,
-              ),
-              onChanged: (value) => settings.setCryptoEnabled(
-                cryptoRegistry.exchanges[i].exchange.id,
-                value,
-              ),
+            Builder(
+              builder: (context) {
+                final client = cryptoRegistry.exchanges[i];
+                final enabled = settings.isCryptoEnabled(client.venueId);
+                final ops = DataSourceOperationsCatalog.forLiveVenue(
+                  client: client,
+                  venueKind: VenueKind.crypto,
+                  enabled: enabled,
+                ).operations;
+                return SettingsDataSourceToggleTile(
+                  title: client.displayName,
+                  subtitle:
+                      '${client.exchange.defaultSymbols.length} default pairs',
+                  enabled: enabled,
+                  operations: ops,
+                  onChanged: (value) =>
+                      settings.setCryptoEnabled(client.venueId, value),
+                );
+              },
             ),
           ],
         const SizedBox(height: settingsSectionGap),
@@ -94,7 +111,8 @@ class DataSourcesSectionBody extends StatelessWidget {
           key: subsectionKeys?['brokers'],
           description:
               'Equity brokers for Live portfolio balances and agent Confirm / '
-              'Autopilot. Quotes still come from market providers above.',
+              'Autopilot. Quotes still come from market providers above. '
+              'Practice books always support market buy/sell for agents.',
         ),
         const SizedBox(height: 8),
         if (brokerRegistry.brokers.isEmpty)
@@ -105,18 +123,26 @@ class DataSourcesSectionBody extends StatelessWidget {
         else
           for (var i = 0; i < brokerRegistry.brokers.length; i++) ...[
             if (i > 0) const SizedBox(height: settingsOptionGap),
-            SettingsDataSourceToggleTile(
-              title: brokerRegistry.brokers[i].broker.displayName,
-              subtitle: brokerRegistry.brokers[i].broker.description.isEmpty
-                  ? 'Stocks and ETFs'
-                  : brokerRegistry.brokers[i].broker.description,
-              enabled: settings.isBrokerEnabled(
-                brokerRegistry.brokers[i].broker.id,
-              ),
-              onChanged: (value) => settings.setBrokerEnabled(
-                brokerRegistry.brokers[i].broker.id,
-                value,
-              ),
+            Builder(
+              builder: (context) {
+                final client = brokerRegistry.brokers[i];
+                final enabled = settings.isBrokerEnabled(client.venueId);
+                final ops = DataSourceOperationsCatalog.forLiveVenue(
+                  client: client,
+                  venueKind: VenueKind.broker,
+                  enabled: enabled,
+                ).operations;
+                return SettingsDataSourceToggleTile(
+                  title: client.displayName,
+                  subtitle: client.broker.description.isEmpty
+                      ? 'Stocks and ETFs'
+                      : client.broker.description,
+                  enabled: enabled,
+                  operations: ops,
+                  onChanged: (value) =>
+                      settings.setBrokerEnabled(client.venueId, value),
+                );
+              },
             ),
           ],
         const SizedBox(height: settingsSectionGap),

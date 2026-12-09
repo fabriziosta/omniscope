@@ -3,9 +3,11 @@ import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/agents/agent_chat_repository.dart';
+import '../../data/agents/android_background_schedule.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/chat_operation.dart';
 import '../../data/agents/models.dart';
+import '../../data/notifications/os_notification_bridge.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/operation_status_pill.dart';
@@ -79,6 +81,9 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
       await chats.setScheduleInterval(id, _interval);
       await chats.setScheduleResetOnOpen(id, enabled: _resetOnOpen);
       await chats.setScheduleEnabled(id, enabled: wantEnabled);
+      if (wantEnabled) {
+        await OsNotificationBridge.instance.requestPermissionIfNeeded();
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } finally {
@@ -90,9 +95,12 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final op = widget.thread.operation;
+    final androidBg = AndroidBackgroundSchedule.isSupported
+        ? ' On Android, due Runs can continue in the background (with system '
+            'notifications for agent activity).'
+        : ' Runs while Omniscope stays open on this device.';
     final description = _schedulable
-        ? 'While Omniscope is open, periodically replay this chat’s '
-            '${op.shortLabel} operation'
+        ? 'Periodically replay this chat’s ${op.shortLabel} operation'
             '${op == ChatOperation.investing ? ' (research then trade check)' : ''}'
             '${op == ChatOperation.opportunitySearch ? ' (market research)' : ''}'
             '${op == ChatOperation.tutoring ? ' (tutor refresher)' : ''}'
@@ -100,6 +108,7 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
             'empty, except tutoring which can refresh Markets with no focus). '
             'Cap ${AgentChatRepository.maxScheduleEnabledChats} chats. '
             'Autopilot + Schedule locks the composer (hands-off).'
+            '$androidBg'
         : 'Schedule needs an Investing, Opportunity search, or Tutoring '
             'operation first. Chat so the orchestrator picks a specialty — '
             'Operation is set from that handoff (not manually).';

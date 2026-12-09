@@ -8,7 +8,14 @@ void main() {
       const keys = TradeProposalLlmSchema.canonicalLlmKeys;
       expect(
         keys,
-        ['ticker', 'action', 'quantity', 'rationale', 'risk_approved'],
+        [
+          'ticker',
+          'action',
+          'quantity',
+          'rationale',
+          'risk_approved',
+          'defer_to_schedule',
+        ],
       );
       for (final roleId in ['intradayTrading']) {
         final system = AgentRolePrompts.forRoleId(roleId);
@@ -29,6 +36,15 @@ void main() {
         system,
         contains('cannot buy 1 whole BTC'),
       );
+    });
+
+    test('intraday prompts allow Practice buy/sell without live credentials',
+        () {
+      final system = AgentRolePrompts.forRoleId('intradayTrading');
+      expect(system, contains('getDataSourceOperations'));
+      expect(system, contains('Practice books always expose market buy/sell'));
+      expect(system, contains('never refuse a trade only because no live'));
+      expect(system, contains('defer_to_schedule'));
     });
 
     test('intraday prompts require Invest interest chart scan and pre-trade eval',

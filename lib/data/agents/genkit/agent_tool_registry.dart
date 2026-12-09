@@ -2,12 +2,17 @@
 abstract final class AgentToolIds {
   static const getQuotes = 'getQuotes';
   static const getHistory = 'getHistory';
+  static const getTechnicalSummary = 'getTechnicalSummary';
   static const getPracticePortfolio = 'getPracticePortfolio';
   static const getLiveBalances = 'getLiveBalances';
   static const getInvestInterest = 'getInvestInterest';
   static const getMandate = 'getMandate';
   static const getPortfolioDiversification = 'getPortfolioDiversification';
   static const getAgentPnl = 'getAgentPnl';
+  static const getTradeJournal = 'getTradeJournal';
+  static const getPendingOrders = 'getPendingOrders';
+  static const sizePosition = 'sizePosition';
+  static const getDataSourceOperations = 'getDataSourceOperations';
   static const proposeInvestInterestDiff = 'proposeInvestInterestDiff';
   static const getAgentMemory = 'getAgentMemory';
   static const rememberFact = 'rememberFact';
@@ -20,12 +25,17 @@ abstract final class AgentToolIds {
   static const all = <String>[
     getQuotes,
     getHistory,
+    getTechnicalSummary,
     getPracticePortfolio,
     getLiveBalances,
     getInvestInterest,
     getMandate,
     getPortfolioDiversification,
     getAgentPnl,
+    getTradeJournal,
+    getPendingOrders,
+    sizePosition,
+    getDataSourceOperations,
     proposeInvestInterestDiff,
     getAgentMemory,
     rememberFact,
@@ -78,6 +88,7 @@ class AgentToolRegistry {
     AgentToolIds.getInvestInterest,
     AgentToolIds.getMandate,
     AgentToolIds.getPortfolioDiversification,
+    AgentToolIds.getDataSourceOperations,
     AgentToolIds.getAgentMemory,
     AgentToolIds.rememberFact,
     AgentToolIds.forgetFact,
@@ -97,6 +108,11 @@ class AgentToolRegistry {
       id: AgentToolIds.getHistory,
       shortDescription:
           'Recent candle / close history for a symbol (whitelisted range)',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.getTechnicalSummary,
+      shortDescription:
+          'Deterministic SMA/EMA/RSI/ATR/trend summary from public candles',
     ),
     AgentToolDefinition(
       id: AgentToolIds.getPracticePortfolio,
@@ -122,6 +138,26 @@ class AgentToolRegistry {
     AgentToolDefinition(
       id: AgentToolIds.getAgentPnl,
       shortDescription: 'Read-only agent fill P&L by chat or specialty',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.getTradeJournal,
+      shortDescription:
+          'Recent agent fills for this chat (action, qty, fill, rationale)',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.getPendingOrders,
+      shortDescription:
+          'Pending Confirm / deferred trade proposals for this chat',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.sizePosition,
+      shortDescription:
+          'Suggest buy/sell quantity from cash, risk %, stop, Mandate caps',
+    ),
+    AgentToolDefinition(
+      id: AgentToolIds.getDataSourceOperations,
+      shortDescription:
+          'In-app ops per data source / portfolio (buy, sell, schedule recheck)',
     ),
     AgentToolDefinition(
       id: AgentToolIds.proposeInvestInterestDiff,
@@ -164,9 +200,11 @@ class AgentToolRegistry {
     'marketResearch': [
       AgentToolIds.getQuotes,
       AgentToolIds.getHistory,
+      AgentToolIds.getTechnicalSummary,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -181,6 +219,7 @@ class AgentToolRegistry {
       AgentToolIds.getQuotes,
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -197,6 +236,9 @@ class AgentToolRegistry {
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentPnl,
+      AgentToolIds.getTradeJournal,
+      AgentToolIds.getPendingOrders,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -209,12 +251,17 @@ class AgentToolRegistry {
     'intradayTrading': [
       AgentToolIds.getQuotes,
       AgentToolIds.getHistory,
+      AgentToolIds.getTechnicalSummary,
       AgentToolIds.getPracticePortfolio,
       AgentToolIds.getLiveBalances,
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
       AgentToolIds.getAgentPnl,
+      AgentToolIds.getTradeJournal,
+      AgentToolIds.getPendingOrders,
+      AgentToolIds.sizePosition,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -230,6 +277,7 @@ class AgentToolRegistry {
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,
@@ -244,6 +292,7 @@ class AgentToolRegistry {
       AgentToolIds.getInvestInterest,
       AgentToolIds.getMandate,
       AgentToolIds.getPortfolioDiversification,
+      AgentToolIds.getDataSourceOperations,
       AgentToolIds.getAgentMemory,
       AgentToolIds.rememberFact,
       AgentToolIds.forgetFact,

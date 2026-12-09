@@ -59,55 +59,61 @@ class TradeProposalActions {
 
   List<TradableVenue> get tradableVenues => _tradeExecutor.tradableVenues;
 
-  /// Preferred portfolio when this chat's Autopilot portfolio is set and valid;
-  /// otherwise null if the user must pick on Confirm (multiple targets).
-  String? preferredPortfolioId({String? chatId}) {
-    final scoped = chatId?.trim();
-    if (scoped != null && scoped.isNotEmpty && _chats != null) {
+  /// Portfolio this chat may operate on (Autopilot setting, else primary Practice).
+  ///
+  /// Never defaults to a live venue — live targets require an explicit chat link.
+  String linkedPortfolioId({required String chatId}) {
+    final scoped = chatId.trim();
+    if (scoped.isNotEmpty && _chats != null) {
       final preferred =
           _chats.threadFor(scoped).agentSettings.autopilotExchangeId?.trim();
       if (preferred != null && preferred.isNotEmpty) {
         if (_tradeExecutor.venueForId(preferred) != null) return preferred;
       }
     }
-    final venues = _tradeExecutor.tradableVenues;
-    if (venues.length == 1) return venues.first.id;
-    if (_tradeExecutor.liveVenues.isEmpty) {
-      // Prefer primary practice when only paper books exist (may be >1).
-      final practice = venues.where((v) => v.isPractice).toList();
-      if (practice.length == 1) return practice.first.id;
-      if (practice.isNotEmpty && _portfolio != null) {
-        return _portfolio.primaryId;
-      }
-      return PortfolioDescriptor.practiceId;
-    }
-    return null;
+    return _primaryPracticePortfolioId();
   }
 
-  /// True when Confirm needs a portfolio picker (no default + multiple targets).
-  bool needsPortfolioPicker({String? chatId}) =>
-      preferredPortfolioId(chatId: chatId) == null;
+  String _primaryPracticePortfolioId() {
+    if (_portfolio != null) return _portfolio.primaryId;
+    return PortfolioDescriptor.practiceId;
+  }
 
-  /// Resolve a concrete portfolio id for Confirm / Autopilot.
+  /// Same as [linkedPortfolioId] when [chatId] is set; else primary Practice.
+  String? preferredPortfolioId({String? chatId}) {
+    final scoped = chatId?.trim();
+    if (scoped != null && scoped.isNotEmpty) {
+      return linkedPortfolioId(chatId: scoped);
+    }
+    return _primaryPracticePortfolioId();
+  }
+
+  /// Cross-portfolio Confirm picker is removed — ops stay on the linked book.
+  bool needsPortfolioPicker({String? chatId}) => !_tradeExecutor.canTrade;
+
+  /// Confirm / Autopilot portfolio for [chatId] (always the linked book).
   ///
-  /// Order: explicit [targetPortfolioId] → chat Autopilot portfolio /
-  /// single venue → null when still ambiguous.
+  /// [targetPortfolioId] must match the linked portfolio when provided; mismatches
+  /// are rejected in [confirm] with a clear error (this returns null).
   String? resolveConfirmPortfolioId({
     String? targetPortfolioId,
     String? chatId,
   }) {
+    final scoped = chatId?.trim() ?? '';
+    if (scoped.isEmpty) return null;
+    final linked = linkedPortfolioId(chatId: scoped);
     final explicit = targetPortfolioId?.trim();
-    if (explicit != null && explicit.isNotEmpty) {
-      if (_tradeExecutor.venueForId(explicit) != null) return explicit;
+    if (explicit != null && explicit.isNotEmpty && explicit != linked) {
       return null;
     }
-    return preferredPortfolioId(chatId: chatId);
+    return linked;
   }
 
-  /// Stamp id for a new proposal: preferred when known, else Practice hint.
+  /// Stamp id for a new proposal: this chat's linked portfolio.
   String resolveTargetExchangeId({String? chatId}) {
-    return preferredPortfolioId(chatId: chatId) ??
-        PortfolioDescriptor.practiceId;
+    final scoped = chatId?.trim() ?? '';
+    if (scoped.isNotEmpty) return linkedPortfolioId(chatId: scoped);
+    return _primaryPracticePortfolioId();
   }
 
   String portfolioDisplayName(String exchangeId) {
@@ -143,12 +149,15 @@ class TradeProposalActions {
     final maxNotional = effectiveMaxNotional(proposal);
     if (maxNotional != null && maxNotional > 0) {
       final price = await _estimatePrice(proposal.symbol);
-      if (price != null && price > 0) {
-        final notional = proposal.quantity * price;
-        if (notional > maxNotional) {
-          return 'Notional \$${notional.toStringAsFixed(2)} exceeds max '
-              '\$${maxNotional.toStringAsFixed(2)} per proposal.';
-        }
+      if (price == null || price <= 0) {
+        // Fail closed when a notional cap is configured but quotes are missing.
+        return 'Cannot verify notional vs max '
+            '\$${maxNotional.toStringAsFixed(2)} (no usable quote).';
+      }
+      final notional = proposal.quantity * price;
+      if (notional > maxNotional) {
+        return 'Notional \$${notional.toStringAsFixed(2)} exceeds max '
+            '\$${maxNotional.toStringAsFixed(2)} per proposal.';
       }
     }
 
@@ -210,6 +219,8 @@ class TradeProposalActions {
     bool autopilot = false,
     String? targetPortfolioId,
     bool acknowledgeDiversificationWarning = false,
+    bool acknowledgeStrategyWarning = false,
+    String? expectedChatId,
   }) async {
     final proposal = _proposals.byId(proposalId);
     if (proposal == null) return 'Proposal not found.';
@@ -225,6 +236,56 @@ class TradeProposalActions {
     }
     if (proposal.quantity <= 0) {
       return 'Quantity must be greater than zero.';
+    }
+
+    final chatId = proposal.chatId?.trim() ?? '';
+    if (chatId.isEmpty) {
+      return 'This proposal is not linked to a chat.';
+    }
+    final expected = expectedChatId?.trim() ?? '';
+    if (expected.isNotEmpty && chatId != expected) {
+      return 'This proposal belongs to another chat.';
+    }
+
+    final mandate = mandateFor(proposal);
+    if (!mandate.universe.allowsSymbol(proposal.symbol)) {
+      return 'Symbol ${proposal.symbol} is outside this chat\'s Mandate '
+          'universe (${mandate.universe.label}).';
+    }
+
+    if (!autopilot && proposal.needsScheduleRevalidation) {
+      if (!acknowledgeStrategyWarning) {
+        return 'This order is deferred to Schedule — Confirm before the next '
+            'Investing tick only if you accept skipping revalidation.';
+      }
+    }
+    if (!autopilot && !proposal.riskApproved) {
+      if (!acknowledgeStrategyWarning) {
+        return 'Agent did not risk-approve this trade. Confirm only if you '
+            'accept the sizing/risk veto.';
+      }
+    }
+
+    final mandateCap = mandateFor(proposal).maxOpenProposals;
+    final appCap = _appSettings.autopilotMaxOpenProposals;
+    final maxOpen = appCap < mandateCap ? appCap : mandateCap;
+    if (maxOpen > 0) {
+      final openCount = [
+        for (final p in _proposals.pendingActionable)
+          if (p.chatId == chatId && p.id != proposal.id) p,
+      ].length;
+      if (openCount >= maxOpen) {
+        return 'Open proposal cap reached ($maxOpen). Dismiss or fill '
+            'another pending order first.';
+      }
+    }
+
+    final linked = linkedPortfolioId(chatId: chatId);
+    final explicit = targetPortfolioId?.trim() ?? '';
+    if (explicit.isNotEmpty && explicit != linked) {
+      final linkedName = portfolioDisplayName(linked);
+      final wantName = portfolioDisplayName(explicit);
+      return 'This chat is linked to $linkedName; cannot operate on $wantName.';
     }
 
     final ownershipError = await _ensureFocusOwnership(proposal);
@@ -253,13 +314,7 @@ class TradeProposalActions {
       return ownershipError;
     }
 
-    final portfolioId = resolveConfirmPortfolioId(
-      targetPortfolioId: targetPortfolioId,
-      chatId: proposal.chatId,
-    );
-    if (portfolioId == null) {
-      return 'Choose a portfolio before confirming.';
-    }
+    final portfolioId = linked;
 
     final railError = await evaluateRiskRails(proposal, autopilot: autopilot);
     if (railError != null) {
@@ -281,7 +336,7 @@ class TradeProposalActions {
         return railError;
       }
       // Manual Confirm: hard-block only on notional; loss/fill are Autopilot-only.
-      if (railError.contains('Notional')) {
+      if (railError.toLowerCase().contains('notional')) {
         return railError;
       }
     }

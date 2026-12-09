@@ -131,6 +131,41 @@ Basket plan.
       expect(proposal.riskOrHoldLabel, 'Needs Confirm — not risk-approved');
       expect(proposal.activityStatusLabel, 'Needs confirmation');
     });
+
+    test('defer_to_schedule marks needsScheduleRevalidation on buy/sell', () {
+      final deferred = TradeProposal.fromLlmJson(
+        {
+          'ticker': 'AAPL',
+          'action': 'buy',
+          'quantity': 1,
+          'rationale': 'wait for next tick',
+          'risk_approved': true,
+          'defer_to_schedule': true,
+        },
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+        chatId: 'c1',
+      );
+      expect(deferred.needsScheduleRevalidation, isTrue);
+      expect(deferred.isDeferredPending, isTrue);
+      expect(deferred.isActionable, isTrue);
+      final roundTrip = TradeProposal.fromJson(deferred.toJson());
+      expect(roundTrip.needsScheduleRevalidation, isTrue);
+
+      final hold = TradeProposal.fromLlmJson(
+        {
+          'ticker': 'AAPL',
+          'action': 'hold',
+          'quantity': 0,
+          'rationale': 'nope',
+          'risk_approved': false,
+          'defer_to_schedule': true,
+        },
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+      );
+      expect(hold.needsScheduleRevalidation, isFalse);
+    });
   });
 
   group('RoutingTradeExecutor', () {
@@ -368,6 +403,7 @@ Basket plan.
         riskApproved: true,
         status: TradeProposalStatus.pending,
         createdAt: DateTime.utc(2026, 1, 1),
+        chatId: harness.chatId,
       );
       await proposals.upsert(proposal);
 
@@ -381,8 +417,7 @@ Basket plan.
       expect(portfolio.state.holdings.first.shares, 3);
     });
 
-    test('ambiguous confirm without target fails until portfolio chosen',
-        () async {
+    test('Practice-linked chat rejects Confirm to live venue', () async {
       final store = await memoryConfig();
       final roles = await AgentRoleCatalog.load();
       final agents = AgentsRepository(store: store, roleCatalog: roles);
@@ -441,8 +476,9 @@ Basket plan.
       );
       final controller = harness.controller;
 
-      expect(controller.needsPortfolioPicker, isTrue);
-      expect(controller.preferredPortfolioId(), isNull);
+      expect(controller.linkedPortfolioId(), PortfolioDescriptor.practiceId);
+      expect(controller.needsPortfolioPicker, isFalse);
+      expect(controller.preferredPortfolioId(), PortfolioDescriptor.practiceId);
 
       final proposal = TradeProposal(
         id: 'tp_ambig',
@@ -455,21 +491,23 @@ Basket plan.
         riskApproved: true,
         status: TradeProposalStatus.pending,
         createdAt: DateTime.utc(2026, 1, 1),
+        chatId: harness.chatId,
       );
       await proposals.upsert(proposal);
 
-      final blocked = await controller.confirmProposal(proposal.id);
-      expect(blocked, 'Choose a portfolio before confirming.');
-      expect(sawCreate, isFalse);
-
-      final err = await controller.confirmProposal(
+      final rejected = await controller.confirmProposal(
         proposal.id,
         targetPortfolioId: 'crypto_com',
       );
+      expect(rejected, contains('cannot operate on'));
+      expect(sawCreate, isFalse);
+      expect(proposals.byId(proposal.id)!.status, TradeProposalStatus.pending);
+
+      final err = await controller.confirmProposal(proposal.id);
       expect(err, isNull);
-      expect(sawCreate, isTrue);
+      expect(sawCreate, isFalse);
       expect(proposals.byId(proposal.id)!.status, TradeProposalStatus.executed);
-      expect(proposals.byId(proposal.id)!.exchangeId, 'crypto_com');
+      expect(proposals.byId(proposal.id)!.exchangeId, 'practice');
     });
 
     test('confirm submits via TradeExecutor to live when default set', () async {
@@ -555,6 +593,219 @@ Basket plan.
       expect(err, isNull);
       expect(proposals.byId(proposal.id)!.status, TradeProposalStatus.executed);
       expect(proposals.byId(proposal.id)!.orderId, 'live-9');
+    });
+
+    test('live-linked chat rejects Confirm to Practice', () async {
+      final store = await memoryConfig();
+      final roles = await AgentRoleCatalog.load();
+      final agents = AgentsRepository(store: store, roleCatalog: roles);
+      await agents.load(roleCatalog: roles);
+      final chats = AgentChatRepository(store: store);
+      await chats.load();
+      final proposals = TradeProposalRepository(store: store);
+      await proposals.load();
+      final activity = AgentActivityRepository(store: store);
+      await activity.load();
+      final dataSources = DataSourceSettings(store: store);
+      await dataSources.load();
+      final portfolio = PortfolioRepository(store: store);
+      await portfolio.load();
+
+      final httpClient = MockClient((request) async {
+        if (request.url.path.contains('create-order')) {
+          return http.Response(
+            '{"code":0,"result":{"order_id":"live-9"}}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{"code":0,"result":{"data":[]}}', 200);
+      });
+      final crypto = CryptoComExchangeClient(
+        httpClient: httpClient,
+        credentials: const ExchangeCredentials(
+          apiKey: 'key',
+          apiSecret: 'secret',
+        ),
+      );
+      final registry = CryptoExchangeRegistry([crypto]);
+      final market = FakeMarketDataClient();
+      final executor = RoutingTradeExecutor(
+        cryptoRegistry: registry,
+        brokerRegistry: BrokerExchangeRegistry.empty,
+        dataSources: dataSources,
+        portfolio: portfolio,
+        marketData: market,
+      );
+
+      final harness = await buildAgentChatController(
+        store: store,
+        agents: agents,
+        chats: chats,
+        marketData: market,
+        tradeExecutor: executor,
+        proposals: proposals,
+        activity: activity,
+        cryptoRegistry: registry,
+        dataSources: dataSources,
+        portfolio: portfolio,
+      );
+      await chats.setAgentSettings(
+        harness.chatId,
+        const ChatAgentSettings(autopilotExchangeId: 'crypto_com'),
+      );
+      final controller = harness.controller;
+      expect(controller.linkedPortfolioId(), 'crypto_com');
+
+      final proposal = TradeProposal(
+        id: 'tp_live_only',
+        roleId: 'intradayTrading',
+        exchangeId: 'crypto_com',
+        symbol: 'BTC_USD',
+        side: TradeProposalSide.buy,
+        quantity: 0.02,
+        rationale: 'test',
+        riskApproved: true,
+        status: TradeProposalStatus.pending,
+        createdAt: DateTime.utc(2026, 1, 1),
+        chatId: harness.chatId,
+      );
+      await proposals.upsert(proposal);
+
+      final rejected = await controller.confirmProposal(
+        proposal.id,
+        targetPortfolioId: PortfolioDescriptor.practiceId,
+      );
+      expect(rejected, contains('cannot operate on'));
+      expect(proposals.byId(proposal.id)!.status, TradeProposalStatus.pending);
+    });
+
+    test('Confirm from wrong chat refuses proposal', () async {
+      final store = await memoryConfig();
+      final roles = await AgentRoleCatalog.load();
+      final agents = AgentsRepository(store: store, roleCatalog: roles);
+      await agents.load(roleCatalog: roles);
+      final chats = AgentChatRepository(store: store);
+      await chats.load();
+      final proposals = TradeProposalRepository(store: store);
+      await proposals.load();
+      final activity = AgentActivityRepository(store: store);
+      await activity.load();
+      final dataSources = DataSourceSettings(store: store);
+      await dataSources.load();
+      final portfolio = PortfolioRepository(store: store);
+      await portfolio.load();
+      final market = FakeMarketDataClient(basePrice: 100);
+      final executor = RoutingTradeExecutor(
+        cryptoRegistry: const CryptoExchangeRegistry([]),
+        brokerRegistry: BrokerExchangeRegistry.empty,
+        dataSources: dataSources,
+        portfolio: portfolio,
+        marketData: market,
+      );
+
+      final owner = await buildAgentChatController(
+        store: store,
+        agents: agents,
+        chats: chats,
+        marketData: market,
+        tradeExecutor: executor,
+        proposals: proposals,
+        activity: activity,
+        cryptoRegistry: const CryptoExchangeRegistry([]),
+        dataSources: dataSources,
+        portfolio: portfolio,
+      );
+      final other = await buildAgentChatController(
+        store: store,
+        agents: agents,
+        chats: chats,
+        marketData: market,
+        tradeExecutor: executor,
+        proposals: proposals,
+        activity: activity,
+        cryptoRegistry: const CryptoExchangeRegistry([]),
+        dataSources: dataSources,
+        portfolio: portfolio,
+      );
+
+      final proposal = TradeProposal(
+        id: 'tp_wrong_chat',
+        roleId: 'intradayTrading',
+        exchangeId: 'practice',
+        symbol: 'AAPL',
+        side: TradeProposalSide.buy,
+        quantity: 1,
+        rationale: 'test',
+        riskApproved: true,
+        status: TradeProposalStatus.pending,
+        createdAt: DateTime.utc(2026, 1, 1),
+        chatId: owner.chatId,
+      );
+      await proposals.upsert(proposal);
+
+      final err = await other.controller.confirmProposal(proposal.id);
+      expect(err, 'This proposal belongs to another chat.');
+      expect(proposals.byId(proposal.id)!.status, TradeProposalStatus.pending);
+    });
+
+    test('resolveTargetExchangeId stamps linked portfolio', () async {
+      final store = await memoryConfig();
+      final roles = await AgentRoleCatalog.load();
+      final agents = AgentsRepository(store: store, roleCatalog: roles);
+      await agents.load(roleCatalog: roles);
+      final chats = AgentChatRepository(store: store);
+      await chats.load();
+      final proposals = TradeProposalRepository(store: store);
+      await proposals.load();
+      final activity = AgentActivityRepository(store: store);
+      await activity.load();
+      final dataSources = DataSourceSettings(store: store);
+      await dataSources.load();
+      final portfolio = PortfolioRepository(store: store);
+      await portfolio.load();
+
+      final httpClient = MockClient(
+        (_) async => http.Response('{"code":0,"result":{"data":[]}}', 200),
+      );
+      final crypto = CryptoComExchangeClient(
+        httpClient: httpClient,
+        credentials: const ExchangeCredentials(
+          apiKey: 'key',
+          apiSecret: 'secret',
+        ),
+      );
+      final registry = CryptoExchangeRegistry([crypto]);
+      final market = FakeMarketDataClient();
+      final executor = RoutingTradeExecutor(
+        cryptoRegistry: registry,
+        brokerRegistry: BrokerExchangeRegistry.empty,
+        dataSources: dataSources,
+        portfolio: portfolio,
+        marketData: market,
+      );
+
+      final harness = await buildAgentChatController(
+        store: store,
+        agents: agents,
+        chats: chats,
+        marketData: market,
+        tradeExecutor: executor,
+        proposals: proposals,
+        activity: activity,
+        cryptoRegistry: registry,
+        dataSources: dataSources,
+        portfolio: portfolio,
+      );
+      expect(harness.controller.resolveTargetExchangeId(), 'practice');
+      expect(harness.controller.linkedPortfolioId(), 'practice');
+
+      await chats.setAgentSettings(
+        harness.chatId,
+        const ChatAgentSettings(autopilotExchangeId: 'crypto_com'),
+      );
+      expect(harness.controller.linkedPortfolioId(), 'crypto_com');
+      expect(harness.controller.resolveTargetExchangeId(), 'crypto_com');
     });
   });
 

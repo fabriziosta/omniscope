@@ -1,5 +1,6 @@
 import 'package:genkit/genkit.dart';
 
+import '../agent_memory.dart';
 import 'agent_tool_registry.dart';
 import 'omniscope_agent_tool_helpers.dart';
 import 'omniscope_agent_tools.dart';
@@ -16,10 +17,33 @@ List<Tool<dynamic, dynamic>> defineOmniscopeMemoryTools(
   final getAgentMemory = ai.defineTool(
     name: AgentToolIds.getAgentMemory,
     description:
-        'Read shared durable facts across Memory-on chats. '
-        'Input: {} (no fields required).',
+        'Read shared durable facts across Memory-on chats (live). '
+        'Optional filters: {"query":"ETF"}, {"symbol":"AAPL"}, '
+        '{"limit":20}. Empty input returns a relevance-ranked subset.',
     inputSchema: inputSchema,
     fn: (input, _) async {
+      final map = OmniscopeAgentToolHelpers.asMap(input);
+      final query = map['query']?.toString();
+      final symbols = OmniscopeAgentToolHelpers.readSymbols(input);
+      final symbol = symbols.isNotEmpty
+          ? symbols.first
+          : (map['symbol']?.toString().trim().toUpperCase() ?? '');
+      final limitRaw = map['limit'];
+      final limit = limitRaw is num
+          ? limitRaw.toInt()
+          : int.tryParse(limitRaw?.toString() ?? '');
+      final queryFn = deps.queryAgentMemory;
+      if (queryFn != null) {
+        final text = queryFn(
+          query: query,
+          symbol: symbol.isEmpty ? null : symbol,
+          limit: limit,
+        ).trim();
+        if (text.isEmpty) {
+          return .response('Shared agent memory is empty.');
+        }
+        return .response(text);
+      }
       final summary = deps.memorySummary?.trim() ?? '';
       if (summary.isEmpty) {
         return .response('Shared agent memory is empty.');
@@ -32,8 +56,9 @@ List<Tool<dynamic, dynamic>> defineOmniscopeMemoryTools(
     name: AgentToolIds.rememberFact,
     description:
         'Store a short durable fact for other Memory-on chats '
-        '(max 280 chars). Applies immediately — no Confirm. '
-        'Input: {"text":"User prefers ETFs over single stocks"}.',
+        '(max 280 chars). Optional tags help selective recall '
+        '(e.g. preference, lesson, symbol:AAPL). Applies immediately — '
+        'no Confirm. Input: {"text":"User prefers ETFs","tags":["preference"]}.',
     inputSchema: inputSchema,
     fn: (input, _) async {
       final remember = deps.rememberFact;
@@ -44,15 +69,18 @@ List<Tool<dynamic, dynamic>> defineOmniscopeMemoryTools(
       final text = map['text']?.toString() ??
           map['fact']?.toString() ??
           '';
+      final tags = AgentMemoryFact.normalizeTags(map['tags']);
       try {
-        final fact = await remember(text);
+        final fact = await remember(text, tags: tags);
         if (fact == null) {
           return .response(
             'Could not store fact (empty or over 280 characters).',
           );
         }
+        final tagPart =
+            fact.tags.isEmpty ? '' : ' tags=[${fact.tags.join(', ')}]';
         return .response(
-          'Remembered [${fact.id}]: ${fact.text}',
+          'Remembered [${fact.id}]: ${fact.text}$tagPart',
         );
       } catch (e) {
         return .response('Could not remember fact: $e');

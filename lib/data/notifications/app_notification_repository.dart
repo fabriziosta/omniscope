@@ -4,17 +4,26 @@ import '../settings/config_list_slice.dart';
 import '../settings/user_config_keys.dart';
 import '../settings/user_config_store.dart';
 import 'app_notification.dart';
+import 'notification_preferences.dart';
+import 'os_notification_bridge.dart';
 
 /// Persisted Activity → Alerts attention store (scheduled Runs, Autopilot halt).
 ///
 /// Also surfaces a virtual sticky [AppNotificationKind.configureAgents]
 /// reminder when no LLM API key is configured (not stored in the config slice).
 /// Pending Confirm proposals live under Activity → Pending instead.
+///
+/// Category toggles live in the same `notifications` slice under `prefs`.
 class AppNotificationRepository extends ChangeNotifier {
-  AppNotificationRepository({this.store});
+  AppNotificationRepository({this.store, this.osBridge});
 
   UserConfigStore? store;
+
+  /// Optional Android system-tray mirror (null / no-op on other platforms).
+  OsNotificationBridge? osBridge;
+
   List<AppNotification> _items = const [];
+  NotificationPreferences _prefs = NotificationPreferences.defaults;
   bool _ready = false;
   bool _configureAgentsNeeded = false;
 
@@ -28,6 +37,9 @@ class AppNotificationRepository extends ChangeNotifier {
 
   /// Whether the sticky configure-Agents reminder should appear.
   bool get configureAgentsNeeded => _configureAgentsNeeded;
+
+  /// Which alert categories the user wants to receive.
+  NotificationPreferences get prefs => _prefs;
 
   List<AppNotification> get items => List.unmodifiable(_items);
 
@@ -96,17 +108,31 @@ class AppNotificationRepository extends ChangeNotifier {
         return n;
       },
     );
+    _prefs = _parsePrefs(slice);
     _ready = true;
+    notifyListeners();
+  }
+
+  /// Persist updated category / Android master toggles.
+  Future<void> updatePrefs(NotificationPreferences next) async {
+    if (_prefs == next) return;
+    _prefs = next;
+    await _persist();
     notifyListeners();
   }
 
   /// Enqueue [notification], replacing an active duplicate of the same
   /// role + symbol + kind (+ proposalId when set).
-  Future<AppNotification> enqueue(AppNotification notification) async {
+  ///
+  /// Returns null when the user's prefs disable this kind (nothing stored).
+  Future<AppNotification?> enqueue(AppNotification notification) async {
     // Sticky setup reminder is virtual — never persist it.
     if (notification.isSticky) {
       setConfigureAgentsNeeded(true);
       return AppNotification.configureAgentsReminder();
+    }
+    if (!_prefs.allows(notification.kind)) {
+      return null;
     }
     final incoming = notification.copyWith(
       status: AppNotificationStatus.active,
@@ -121,10 +147,13 @@ class AppNotificationRepository extends ChangeNotifier {
     _trimExcessActive();
     await _persist();
     notifyListeners();
+    await _mirrorOs([incoming]);
     return incoming;
   }
 
   /// Enqueues many alerts and persists once (schedule batch coalescing).
+  ///
+  /// Skips kinds disabled in [prefs]; sticky setup still toggles the reminder.
   Future<List<AppNotification>> enqueueAll(
     List<AppNotification> notifications,
   ) async {
@@ -135,6 +164,9 @@ class AppNotificationRepository extends ChangeNotifier {
       if (notification.isSticky) {
         setConfigureAgentsNeeded(true);
         accepted.add(AppNotification.configureAgentsReminder());
+        continue;
+      }
+      if (!_prefs.allows(notification.kind)) {
         continue;
       }
       final incoming = notification.copyWith(
@@ -149,11 +181,36 @@ class AppNotificationRepository extends ChangeNotifier {
       );
       accepted.add(incoming);
     }
+    if (accepted.isEmpty &&
+        !notifications.any((n) => n.isSticky)) {
+      return const [];
+    }
     _items = next;
     _trimExcessActive();
     await _persist();
     notifyListeners();
+    final mirrored = accepted.reversed
+        .where((n) => !n.isSticky)
+        .toList(growable: false);
+    await _mirrorOs(mirrored);
     return accepted.reversed.toList(growable: false);
+  }
+
+  Future<void> _mirrorOs(List<AppNotification> notifications) async {
+    final bridge = osBridge;
+    if (bridge == null || notifications.isEmpty) return;
+    if (!_prefs.androidSystemEnabled) return;
+    await bridge.mirrorAll(notifications);
+  }
+
+  Future<void> _cancelOs(Iterable<String> notificationIds) async {
+    final bridge = osBridge;
+    if (bridge == null) return;
+    for (final id in notificationIds) {
+      final key = id.trim();
+      if (key.isEmpty) continue;
+      await bridge.cancelForNotificationId(key);
+    }
   }
 
   Future<void> markRead(String id) async {
@@ -205,10 +262,14 @@ class AppNotificationRepository extends ChangeNotifier {
       );
     await _persist();
     notifyListeners();
+    await _cancelOs([id]);
   }
 
   Future<void> dismissAll() async {
     if (dismissibleActive.isEmpty) return;
+    final cancelIds = [
+      for (final n in dismissibleActive) n.id,
+    ];
     _items = [
       for (final n in _items)
         if (n.isActive && !n.isSticky)
@@ -221,6 +282,7 @@ class AppNotificationRepository extends ChangeNotifier {
     ];
     await _persist();
     notifyListeners();
+    await _cancelOs(cancelIds);
   }
 
   Future<void> clearDismissed() async {
@@ -235,19 +297,26 @@ class AppNotificationRepository extends ChangeNotifier {
   }
 
   Future<void> clearAll() async {
+    final cancelIds = [for (final n in _items) n.id];
     _items = const [];
     await _persist();
     notifyListeners();
+    await _cancelOs(cancelIds);
   }
 
   /// Hard-removes rows matching [test]. Returns how many were removed.
   Future<int> removeWhere(bool Function(AppNotification n) test) async {
     final before = _items.length;
+    final removedIds = [
+      for (final n in _items)
+        if (test(n)) n.id,
+    ];
     final next = [for (final n in _items) if (!test(n)) n];
     if (next.length == before) return 0;
     _items = next;
     await _persist();
     notifyListeners();
+    await _cancelOs(removedIds);
     return before - next.length;
   }
 
@@ -325,13 +394,21 @@ class AppNotificationRepository extends ChangeNotifier {
     ];
   }
 
-  Future<void> _persist() async {
-    await ConfigListSlice.persist(
-      store,
-      sliceKey: UserConfigKeys.notifications,
-      listKey: 'items',
-      items: _items,
-      toJson: (n) => n.toJson(),
+  static NotificationPreferences _parsePrefs(Object? slice) {
+    if (slice is! Map) return NotificationPreferences.defaults;
+    final raw = Map<String, dynamic>.from(slice)['prefs'];
+    if (raw is! Map) return NotificationPreferences.defaults;
+    return NotificationPreferences.fromJson(
+      Map<String, dynamic>.from(raw),
     );
+  }
+
+  Future<void> _persist() async {
+    final store = this.store;
+    if (store == null) return;
+    await store.setSlice(UserConfigKeys.notifications, {
+      'items': [for (final n in _items) n.toJson()],
+      'prefs': _prefs.toJson(),
+    });
   }
 }

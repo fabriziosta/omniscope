@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:genkit/experimental.dart';
 import 'package:genkit/genkit.dart';
 import 'package:genkit_middleware/agents.dart';
 import 'package:http/http.dart' as http;
 
 import '../agent_role_prompts.dart';
+import '../agent_trade_guardrails.dart';
 import '../chat_models.dart';
 import '../llm_model_router.dart';
 import '../llm_runtime_settings.dart';
@@ -21,9 +24,15 @@ class GenkitAgentTurnResult {
     List<Map<String, dynamic>>? delegatedTradeJsonList,
     this.delegatedTradeRoleId,
     this.delegatedRoleIds = const [],
-  }) : delegatedTradeJsonList = _normalizeTradeJsonList(
+    this.toolOutputs = const [],
+    this.acceptedTradeJsonFromDelegation = false,
+    Set<String>? tradeJsonKeysFromDelegation,
+  })  : delegatedTradeJsonList = _normalizeTradeJsonList(
           list: delegatedTradeJsonList,
           single: delegatedTradeJson,
+        ),
+        tradeJsonKeysFromDelegation = Set<String>.unmodifiable(
+          tradeJsonKeysFromDelegation ?? const <String>{},
         );
 
   static List<Map<String, dynamic>> _normalizeTradeJsonList({
@@ -56,6 +65,15 @@ class GenkitAgentTurnResult {
   ///
   /// Empty when the orchestrator answered without calling a specialty.
   final List<String> delegatedRoleIds;
+
+  /// Raw Genkit tool outputs (delegation + specialty tools) for strategy gates.
+  final List<({String toolName, Object? output})> toolOutputs;
+
+  /// True when at least one trade JSON came from intradayTrading tool output.
+  final bool acceptedTradeJsonFromDelegation;
+
+  /// `symbol|side` keys sourced from trading delegation (not reply-invented).
+  final Set<String> tradeJsonKeysFromDelegation;
 }
 
 /// Specialty role registered for orchestrator delegation.
@@ -89,6 +107,12 @@ class GenkitAgentRunner {
 
   final GenkitRuntimeFactory _factory;
   final Map<String, _GenkitAgentGraph> _agentGraphs = {};
+
+  /// Max prior user/assistant messages sent to the LLM (persistence may keep more).
+  static const int maxLlmHistoryMessages = 24;
+
+  /// History messages forwarded to nested trading peers (thesis / sizing).
+  static const int nestedDelegationHistoryLength = 4;
 
   /// When set (tests), skips Genkit and returns this function's result.
   final GenkitAgentTurnOverride? turnOverride;
@@ -136,7 +160,11 @@ class GenkitAgentRunner {
       throw GenkitAgentException('Last message must be from the user.');
     }
 
-    final prior = usable.sublist(0, usable.length - 1);
+    // Sliding window for the LLM only — UI persistence may keep more.
+    final windowed = usable.length <= maxLlmHistoryMessages + 1
+        ? usable
+        : usable.sublist(usable.length - (maxLlmHistoryMessages + 1));
+    final prior = windowed.sublist(0, windowed.length - 1);
     final graphKey = _agentGraphCacheKey(
       endpoint: endpoint,
       specialties: specialties,
@@ -154,6 +182,12 @@ class GenkitAgentRunner {
 
       final peerNames = <String>[];
       final enabledRoleIds = {for (final s in specialties) s.roleId};
+      final orchestratorPeerIds = AgentPeerDelegation.orchestratorPeerRoleIds(
+        availableRoleIds: enabledRoleIds,
+        operation: toolDeps.chatOperation,
+        activityRoleId: toolDeps.activityRoleId,
+      );
+      final orchestratorPeerIdSet = orchestratorPeerIds.toSet();
 
       // Register non-trading peers first so trading can nested-delegate to them.
       final orderedSpecs = [
@@ -190,7 +224,7 @@ class GenkitAgentRunner {
             agents(
               agents: nestedPeerNames,
               maxDelegations: 3,
-              historyLength: 2,
+              historyLength: nestedDelegationHistoryLength,
             ),
         ];
 
@@ -204,10 +238,16 @@ class GenkitAgentRunner {
             mandateSummary: toolDeps.mandate?.toAgentSummary(),
             diversificationSummary: _diversificationSummary(toolDeps),
             memorySummary: toolDeps.memorySummary,
+            contextSummary: toolDeps.contextSummary,
+            pendingOrdersSummary: toolDeps.pendingOrdersSummary,
             answerMood: toolDeps.answerMood,
             answerMoodNote: toolDeps.answerMoodNote,
             autopilotEnabled: toolDeps.autopilotEnabled,
             memoryEnabled: toolDeps.memoryEnabled,
+            chatOperation: toolDeps.chatOperation,
+            preferredPortfolioId: toolDeps.preferredPortfolioId,
+            preferredPortfolioDisplayName:
+                toolDeps.preferredPortfolioDisplayName,
           ),
           tools: peerTools,
           model: _factory.specialtyModel(
@@ -218,13 +258,19 @@ class GenkitAgentRunner {
           use: specialtyUse,
           maxTurns: 8,
         );
-        peerNames.add(AgentPeerDelegation.agentName(spec.roleId));
+        if (orchestratorPeerIdSet.contains(spec.roleId)) {
+          peerNames.add(AgentPeerDelegation.agentName(spec.roleId));
+        }
       }
 
       final middleware = <GenerateMiddlewareRef>[
         retry(),
         if (peerNames.isNotEmpty)
-          agents(agents: peerNames, maxDelegations: 5, historyLength: 2),
+          agents(
+            agents: peerNames,
+            maxDelegations: 5,
+            historyLength: nestedDelegationHistoryLength,
+          ),
       ];
 
       final orchestrator = ai.defineAgent(
@@ -238,11 +284,17 @@ class GenkitAgentRunner {
           mandateSummary: toolDeps.mandate?.toAgentSummary(),
           diversificationSummary: _diversificationSummary(toolDeps),
           memorySummary: toolDeps.memorySummary,
-          specialtyRoleIds: [for (final s in specialties) s.roleId],
+          contextSummary: toolDeps.contextSummary,
+          pendingOrdersSummary: toolDeps.pendingOrdersSummary,
+          specialtyRoleIds: orchestratorPeerIds,
           answerMood: toolDeps.answerMood,
           answerMoodNote: toolDeps.answerMoodNote,
           autopilotEnabled: toolDeps.autopilotEnabled,
           memoryEnabled: toolDeps.memoryEnabled,
+          chatOperation: toolDeps.chatOperation,
+          preferredPortfolioId: toolDeps.preferredPortfolioId,
+          preferredPortfolioDisplayName:
+              toolDeps.preferredPortfolioDisplayName,
         ),
         tools: const [],
         model: primaryModel,
@@ -257,7 +309,13 @@ class GenkitAgentRunner {
       for (final m in prior)
         Message(
           role: m.role == AgentChatRole.assistant ? Role.model : Role.user,
-          content: [TextPart(text: m.content)],
+          content: [
+            TextPart(
+              text: m.role == AgentChatRole.assistant
+                  ? _llmHistoryContent(m.content)
+                  : m.content,
+            ),
+          ],
         ),
     ];
 
@@ -266,6 +324,7 @@ class GenkitAgentRunner {
         : agent.chat(state: SessionState(messages: history));
 
     try {
+      // Keep the latest user turn intact (may include Market snapshot).
       final res = await chat.send(text: last.content);
       final text = res.text.trim();
       if (text.isEmpty) {
@@ -279,12 +338,20 @@ class GenkitAgentRunner {
       final delegatedMaps = AgentPeerDelegation.extractAllDelegatedTradeJson(
         toolOutputs,
       );
-      // Also accept trade JSON in the orchestrator reply when it forwards it.
-      final replyMaps = TradeProposalParser.extractAllJsonMaps(text);
+      // Accept trade JSON from orchestrator reply only when trading ran.
+      final tradingDelegated = delegatedRoleIds.contains('intradayTrading') ||
+          delegatedMaps.isNotEmpty;
+      final replyMaps = tradingDelegated
+          ? TradeProposalParser.extractAllJsonMaps(text)
+          : const <Map<String, dynamic>>[];
       final tradeMaps = TradeProposalParser.dedupeTradeMaps([
         ...delegatedMaps,
         ...replyMaps,
       ]);
+      final delegationKeys = <String>{
+        for (final m in delegatedMaps)
+          AgentTradeGuardrails.tradeMapKey(m),
+      }..removeWhere((k) => k.startsWith('|') || k.endsWith('|'));
 
       return GenkitAgentTurnResult(
         reply: text,
@@ -292,6 +359,9 @@ class GenkitAgentRunner {
         delegatedTradeRoleId:
             tradeMaps.isNotEmpty ? 'intradayTrading' : null,
         delegatedRoleIds: delegatedRoleIds,
+        toolOutputs: toolOutputs,
+        acceptedTradeJsonFromDelegation: delegatedMaps.isNotEmpty,
+        tradeJsonKeysFromDelegation: delegationKeys,
       );
     } on GenkitAgentException {
       rethrow;
@@ -342,12 +412,17 @@ class GenkitAgentRunner {
       toolDeps.investInterestSymbols.join(','),
       toolDeps.focusSymbols.join(','),
       toolDeps.mandate?.toAgentSummary() ?? '',
-      toolDeps.memorySummary ?? '',
+      _hashSnippet(toolDeps.memorySummary ?? ''),
       toolDeps.answerMood.name,
       toolDeps.answerMoodNote ?? '',
       toolDeps.autopilotEnabled,
       toolDeps.memoryEnabled,
       toolDeps.symbolHint ?? '',
+      toolDeps.preferredPortfolioId ?? '',
+      toolDeps.chatOperation.name,
+      toolDeps.activityRoleId ?? '',
+      _hashSnippet(toolDeps.contextSummary ?? ''),
+      _hashSnippet(toolDeps.pendingOrdersSummary ?? ''),
       holdingsPart,
       proposalPart.join(','),
     ].join('\u0002');
@@ -377,6 +452,26 @@ class GenkitAgentRunner {
         ? toolDeps.preferredPortfolioId!.trim()
         : 'practice';
     return resolve(id).toAgentSummary(portfolioId: id);
+  }
+
+  /// Strip fenced proposal JSON from older assistant turns to save tokens.
+  static String _llmHistoryContent(String raw) {
+    final stripped = AgentChatMessage.stripLinkedProposalJson(raw);
+    if (stripped.isEmpty) return '(proposal card)';
+    return stripped;
+  }
+
+  /// Short stable fingerprint so the graph cache key stays small.
+  static String _hashSnippet(String text) {
+    if (text.isEmpty) return '';
+    final bytes = utf8.encode(text);
+    // FNV-1a 64-bit — good enough for cache invalidation, not crypto.
+    var hash = 0xcbf29ce484222325;
+    for (final b in bytes) {
+      hash ^= b;
+      hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return hash.toRadixString(16);
   }
 }
 

@@ -39,8 +39,32 @@ class AgentPnlSummary {
     final open = openBuyQty > 0
         ? ' · open ${openBuyQty.toStringAsFixed(openBuyQty == openBuyQty.roundToDouble() ? 0 : 4)}'
         : '';
-    return '$symbol · profit \$$profit / loss \$$loss$open';
+    final unrealized = unrealizedPnl == null
+        ? ''
+        : ' · unrealized \$${unrealizedPnl!.toStringAsFixed(2)}';
+    return '$symbol · profit \$$profit / loss \$$loss$open$unrealized';
   }
+}
+
+/// Chat-wide realized profit / loss rollup across all filled symbols.
+class AgentChatPnlTotals {
+  const AgentChatPnlTotals({
+    required this.chatId,
+    required this.realizedProfit,
+    required this.realizedLoss,
+    required this.fillCount,
+    required this.symbolCount,
+  });
+
+  final String chatId;
+  final double realizedProfit;
+  final double realizedLoss;
+  final int fillCount;
+  final int symbolCount;
+
+  double get netRealized => realizedProfit - realizedLoss;
+
+  bool get hasActivity => fillCount > 0;
 }
 
 /// Aggregates executed [TradeProposal] fill economics by chat or specialty.
@@ -123,6 +147,104 @@ abstract final class AgentPnlService {
     final fills = executedFills(proposals).where((p) => p.chatId == id);
     if (fills.isEmpty) return null;
     return fills.last.symbol;
+  }
+
+  /// One row per symbol with at least one executed fill in [chatId].
+  ///
+  /// Newest filled symbol first (matches strip / overview scanning order).
+  static List<AgentPnlSummary> summariesForChat({
+    required Iterable<TradeProposal> proposals,
+    required String chatId,
+  }) {
+    final id = chatId.trim();
+    if (id.isEmpty) return const [];
+    final fills = executedFills(proposals).where((p) => p.chatId == id);
+    final symbols = <String>[];
+    final seen = <String>{};
+    for (final p in fills.toList().reversed) {
+      if (seen.add(p.symbol)) symbols.add(p.symbol);
+    }
+    return [
+      for (final symbol in symbols)
+        summaryForChatSymbol(
+          proposals: fills,
+          chatId: id,
+          symbol: symbol,
+        ),
+    ];
+  }
+
+  /// Aggregate realized profit / loss for every fill in [chatId].
+  static AgentChatPnlTotals totalsForChat({
+    required Iterable<TradeProposal> proposals,
+    required String chatId,
+  }) {
+    final summaries = summariesForChat(
+      proposals: proposals,
+      chatId: chatId,
+    );
+    var profit = 0.0;
+    var loss = 0.0;
+    var fills = 0;
+    for (final s in summaries) {
+      profit += s.realizedProfit;
+      loss += s.realizedLoss;
+      fills += s.fillCount;
+    }
+    return AgentChatPnlTotals(
+      chatId: chatId.trim(),
+      realizedProfit: profit,
+      realizedLoss: loss,
+      fillCount: fills,
+      symbolCount: summaries.length,
+    );
+  }
+
+  /// Pending buy/sell proposals for [chatId] (still need Confirm / Autopilot).
+  ///
+  /// Newest first. Excludes holds and zero-qty rows.
+  static List<TradeProposal> pendingOrdersForChat({
+    required Iterable<TradeProposal> proposals,
+    required String chatId,
+  }) {
+    final id = chatId.trim();
+    if (id.isEmpty) return const [];
+    final out = <TradeProposal>[
+      for (final p in proposals)
+        if (p.chatId == id && p.isPendingConfirmable) p,
+    ];
+    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
+  }
+
+  /// Plain-text lines for [getPendingOrders] / system preamble (newest first).
+  ///
+  /// Caps at [maxLines]. In-app Confirm queue only — not venue resting limits.
+  static String formatPendingOrders({
+    required Iterable<TradeProposal> proposals,
+    required String chatId,
+    int maxLines = 8,
+  }) {
+    final pending = pendingOrdersForChat(
+      proposals: proposals,
+      chatId: chatId,
+    );
+    if (pending.isEmpty) {
+      return 'No pending Confirm trade orders for this chat.';
+    }
+    final take = pending.take(maxLines < 1 ? 8 : maxLines);
+    final lines = <String>[
+      for (final p in take)
+        '${p.side.label} ${_formatQty(p.quantity)} ${p.symbol}'
+            '${p.riskApproved ? ' · risk_approved' : ' · needs review'}'
+            '${p.needsScheduleRevalidation ? ' · defer_to_schedule' : ''}'
+            ' · ${p.createdAt.toUtc().toIso8601String()}',
+    ];
+    final more = pending.length - lines.length;
+    if (more > 0) {
+      lines.add('…and $more more');
+    }
+    return lines.join('\n');
   }
 
   /// Sum of realized P&L on executed fills in the UTC calendar day of [now].
@@ -292,5 +414,12 @@ abstract final class AgentPnlService {
       fillCount: fillCount,
       openBuyQty: openBuyQty,
     );
+  }
+
+  static String _formatQty(double quantity) {
+    if (quantity == quantity.roundToDouble()) {
+      return quantity.toStringAsFixed(0);
+    }
+    return quantity.toString();
   }
 }

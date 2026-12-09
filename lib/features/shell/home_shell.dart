@@ -14,11 +14,14 @@ import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
 import '../../widgets/in_tab_back.dart';
 import '../../data/agents/agent_chat_repository.dart';
+import '../../data/agents/android_background_schedule.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/notifications/app_notification.dart';
 import '../../data/notifications/app_notification_repository.dart';
+import '../../data/notifications/os_notification_bridge.dart';
+import '../../data/runtime/scheduler_owner_lock.dart';
 import '../../data/settings/user_config_store.dart';
 import '../activity/activity_screen.dart';
 import '../agents/agent_schedule_coordinator.dart';
@@ -95,6 +98,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// Last seen transcript fingerprint per chat (length + last message id/role).
   final Map<String, String> _chatMessageFingerprints = {};
   var _chatAttentionReady = false;
+  final SchedulerOwnerLock _schedulerLock = SchedulerOwnerLock();
+  Timer? _uiLockHeartbeat;
+  var _osBridgeWired = false;
+  var _launchPayloadHandled = false;
 
   @override
   void initState() {
@@ -102,42 +109,128 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      context.read<AgentScheduleCoordinator>().resume();
+      unawaited(_onUiResumed());
+      unawaited(_handleLaunchNotification());
     });
   }
 
   @override
   void dispose() {
     _chats?.removeListener(_onAgentChatsChanged);
+    _stopUiLockHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final schedule = context.read<AgentScheduleCoordinator>();
     switch (state) {
       case AppLifecycleState.resumed:
-        schedule.resume();
+        unawaited(_onUiResumed());
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
-        schedule.pause(trulyBackgrounded: true);
-        unawaited(context.read<UserConfigStore>().flushPersist());
+        unawaited(_onUiBackgrounded(trulyBackgrounded: true));
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
         // Brief OS flicker — pause poll without restart-on-open reset.
-        schedule.pause();
-        unawaited(context.read<UserConfigStore>().flushPersist());
+        unawaited(_onUiBackgrounded(trulyBackgrounded: false));
     }
+  }
+
+  Future<void> _onUiResumed() async {
+    if (!mounted) return;
+    final schedule = context.read<AgentScheduleCoordinator>();
+    await _schedulerLock.tryAcquire(SchedulerOwnerLock.ui);
+    if (!mounted) return;
+    _startUiLockHeartbeat();
+    schedule.resume();
+    await _syncAndroidScheduleRegistration();
+  }
+
+  Future<void> _onUiBackgrounded({required bool trulyBackgrounded}) async {
+    if (!mounted) return;
+    final schedule = context.read<AgentScheduleCoordinator>();
+    final config = context.read<UserConfigStore>();
+    schedule.pause(trulyBackgrounded: trulyBackgrounded);
+    unawaited(config.flushPersist());
+    _stopUiLockHeartbeat();
+    // Hold the UI lock until an in-flight Schedule batch winds down.
+    while (mounted && schedule.isInFlight) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (!mounted) return;
+    if (!schedule.isResumed) {
+      await _schedulerLock.release(SchedulerOwnerLock.ui);
+    }
+  }
+
+  void _startUiLockHeartbeat() {
+    _uiLockHeartbeat?.cancel();
+    _uiLockHeartbeat = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(_schedulerLock.heartbeat(SchedulerOwnerLock.ui));
+    });
+  }
+
+  void _stopUiLockHeartbeat() {
+    _uiLockHeartbeat?.cancel();
+    _uiLockHeartbeat = null;
+  }
+
+  Future<void> _syncAndroidScheduleRegistration() async {
+    if (!AndroidBackgroundSchedule.isSupported || !mounted) return;
+    final chats = context.read<AgentChatRepository>();
+    await AndroidBackgroundSchedule.syncRegistration(
+      anyScheduleEnabled: chats.scheduleEnabledCount > 0,
+    );
+  }
+
+  void _wireOsNotificationBridge(ShellNavigationController shellNav) {
+    final bridge = OsNotificationBridge.instance;
+    bridge.suppressForChatId = () {
+      if (!mounted) return null;
+      if (shellNav.tabIndex != ShellNavigationController.agentsTabIndex) {
+        return null;
+      }
+      return shellNav.viewedAgentChatId;
+    };
+    bridge.onNotificationTap = (payload) {
+      if (!mounted) return;
+      _openFromOsNotification(payload);
+    };
+  }
+
+  void _openFromOsNotification(OsNotificationPayload payload) {
+    final shellNav = context.read<ShellNavigationController>();
+    final chatId = payload.chatId?.trim();
+    final notificationId = payload.notificationId?.trim();
+    if (chatId != null && chatId.isNotEmpty) {
+      shellNav.goToAgentChat(
+        chatId: chatId,
+        notificationId: notificationId,
+      );
+      return;
+    }
+    shellNav.goToActivity(openAlerts: true);
+  }
+
+  Future<void> _handleLaunchNotification() async {
+    if (_launchPayloadHandled || !mounted) return;
+    _launchPayloadHandled = true;
+    final payload = await OsNotificationBridge.instance.takeLaunchPayload();
+    if (!mounted || payload == null) return;
+    _openFromOsNotification(payload);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     context.read<AppErrorController>().bindTabNavigators(_tabNavigatorKeys);
-    context.read<ShellNavigationController>().bindTabNavigators(
-          _tabNavigatorKeys,
-        );
+    final shellNav = context.read<ShellNavigationController>();
+    shellNav.bindTabNavigators(_tabNavigatorKeys);
+    if (!_osBridgeWired) {
+      _osBridgeWired = true;
+      _wireOsNotificationBridge(shellNav);
+    }
     final chats = context.read<AgentChatRepository>();
     if (!identical(_chats, chats)) {
       _chats?.removeListener(_onAgentChatsChanged);
@@ -145,6 +238,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       chats.addListener(_onAgentChatsChanged);
       _snapshotChatFingerprints(chats);
       _chatAttentionReady = true;
+      unawaited(_syncAndroidScheduleRegistration());
     }
   }
 
@@ -167,6 +261,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!mounted || !_chatAttentionReady) return;
     final chats = _chats;
     if (chats == null) return;
+    unawaited(_syncAndroidScheduleRegistration());
     final shellNav = context.read<ShellNavigationController>();
     final viewingChatId =
         shellNav.tabIndex == ShellNavigationController.agentsTabIndex
@@ -204,17 +299,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ? 'New reply in “$title”.'
         : (preview.length <= 120 ? preview : '${preview.substring(0, 117)}…');
 
-    await context.read<AppNotificationRepository>().enqueue(
-          AppNotification(
-            id: AppNotification.newId(),
-            kind: AppNotificationKind.agentChatReply,
-            roleId: 'orchestrator',
-            createdAt: DateTime.now().toUtc(),
-            title: 'New reply · $title',
-            body: body,
-            chatId: thread.chatId,
-          ),
-        );
+    final notifications = context.read<AppNotificationRepository>();
+    if (!notifications.prefs.allows(AppNotificationKind.agentChatReply)) {
+      return;
+    }
+    await notifications.enqueue(
+      AppNotification(
+        id: AppNotification.newId(),
+        kind: AppNotificationKind.agentChatReply,
+        roleId: 'orchestrator',
+        createdAt: DateTime.now().toUtc(),
+        title: 'New reply · $title',
+        body: body,
+        chatId: thread.chatId,
+      ),
+    );
     if (!mounted) return;
     showAppToast(
       context,

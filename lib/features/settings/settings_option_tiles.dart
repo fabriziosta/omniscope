@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../data/venues/data_source_operations.dart';
+import '../../widgets/app_tooltip.dart';
+
 /// Vertical gap between stacked settings option rows.
 const double settingsOptionGap = 4;
 
@@ -328,12 +331,16 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
     required this.subtitle,
     required this.enabled,
     required this.onChanged,
+    this.operations = const [],
   });
 
   final String title;
   final String subtitle;
   final bool enabled;
   final ValueChanged<bool> onChanged;
+
+  /// Compact operations chips (available vs locked) under the subtitle.
+  final List<DataSourceOperationEntry> operations;
 
   @override
   Widget build(BuildContext context) {
@@ -349,6 +356,7 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Column(
@@ -367,18 +375,75 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
                         color: theme.colorScheme.mutedForeground,
                       )),
                     ],
+                    if (operations.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      SettingsDataSourceOperationsWrap(operations: operations),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              ShadSwitch(
-                value: enabled,
-                onChanged: onChanged,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: ShadSwitch(
+                  value: enabled,
+                  onChanged: onChanged,
+                ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Wrapping chips for in-app operations on a data source row.
+class SettingsDataSourceOperationsWrap extends StatelessWidget {
+  const SettingsDataSourceOperationsWrap({
+    super.key,
+    required this.operations,
+  });
+
+  final List<DataSourceOperationEntry> operations;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final op in operations)
+          AppTooltip(
+            message: op.lockReason.trim().isNotEmpty
+                ? '${op.id.description} — ${op.lockReason}'
+                : op.id.description,
+            wrapDetector: true,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: op.isAvailable
+                    ? theme.colorScheme.secondary
+                    : theme.colorScheme.muted,
+                border: Border.all(color: theme.colorScheme.border),
+                borderRadius: theme.radius,
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  op.label,
+                  style: theme.textTheme.small.copyWith(
+                    color: op.isAvailable
+                        ? theme.colorScheme.secondaryForeground
+                        : theme.colorScheme.mutedForeground,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
