@@ -13,12 +13,14 @@ import '../../data/market/models.dart';
 import '../../data/portfolio/models.dart';
 import '../../data/portfolio/portfolio_repository.dart';
 import '../../data/settings/display_settings.dart';
+import '../../data/settings/favorites_repository.dart';
 import '../../data/agents/agent_launch.dart';
 import '../../widgets/agent_launch_button.dart';
 import '../../widgets/app_error_view.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
+import '../../widgets/asset_actions_menu.dart';
 import '../../widgets/delayed_data_caption.dart';
 import '../../widgets/metric_stat.dart';
 import '../../widgets/price_line_chart.dart';
@@ -26,7 +28,8 @@ import '../../widgets/subscreen_app_bar.dart';
 import 'asset_detail_controller.dart';
 
 /// Venue-style spot pairs use an underscore (e.g. `BTC_USD`).
-bool _isCryptoSpotSymbol(String symbol) => symbol.contains('_');
+bool _isCryptoSpotSymbol(String symbol) =>
+    AssetActionsMenu.isCryptoSpotSymbol(symbol);
 
 class AssetDetailScreen extends StatelessWidget {
   const AssetDetailScreen({super.key, required this.symbol});
@@ -93,19 +96,12 @@ class _AssetDetailView extends StatelessWidget {
             SubscreenAppBar(
               title: symbol,
               endPadding: 8,
-              trailing: AgentLaunchButton(
-                symbol: symbol,
-                intent: _isCryptoSpotSymbol(symbol)
-                    ? AgentLaunchIntent.explainCryptoSpot
-                    : AgentLaunchIntent.investigate,
-              ),
+              trailing: _AssetDetailActions(symbol: symbol),
             ),
             if (loading)
               const Expanded(child: Center(child: AppProgress()))
             else if (hasError)
-              Expanded(
-                child: _AssetDetailErrorBody(symbol: symbol),
-              )
+              Expanded(child: _AssetDetailErrorBody(symbol: symbol))
             else
               Expanded(
                 child: SingleChildScrollView(
@@ -126,6 +122,43 @@ class _AssetDetailView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Membership badges + shared ⋯ menu (favorites / ask agents / invest interest).
+class _AssetDetailActions extends StatelessWidget {
+  const _AssetDetailActions({required this.symbol});
+
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final favorited = context.select<FavoritesRepository, bool>(
+      (f) => f.isFavorite(symbol),
+    );
+    final investMarked = context.select<FavoritesRepository, bool>(
+      (f) => f.isInvestInterest(symbol),
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (favorited) ...[
+          Icon(LucideIcons.star, size: 16, color: theme.colorScheme.primary),
+          const SizedBox(width: 4),
+        ],
+        if (investMarked) ...[
+          Icon(
+            LucideIcons.crosshair,
+            size: 16,
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(width: 4),
+        ],
+        AssetActionsMenu(symbol: symbol),
+      ],
     );
   }
 }
@@ -164,9 +197,7 @@ class _AssetDetailQuoteHeader extends StatelessWidget {
     final priceFormat = context.select<DisplaySettings, PriceFormat>(
       (s) => s.priceFormat,
     );
-    final quote = context.select<AssetDetailController, Quote?>(
-      (c) => c.quote,
-    );
+    final quote = context.select<AssetDetailController, Quote?>((c) => c.quote);
     final fetchedAt = context.select<AssetDetailController, DateTime?>(
       (c) => c.fetchedAt,
     );
@@ -216,11 +247,8 @@ class _AssetDetailQuoteHeader extends StatelessWidget {
               children: [
                 if (quote!.exchange != null &&
                     quote.exchange!.trim().isNotEmpty)
-                  _ExchangeMetaChip(
-                    exchange: quote.exchange,
-                  ),
-                if (quote.currency != null &&
-                    quote.currency!.trim().isNotEmpty)
+                  _ExchangeMetaChip(exchange: quote.exchange),
+                if (quote.currency != null && quote.currency!.trim().isNotEmpty)
                   _MetaChip(label: quote.currency!),
                 if (quote.previousClose != null)
                   _MetaChip(
@@ -314,9 +342,7 @@ class _AssetDetailChartSection extends StatelessWidget {
                         ? ShadButtonVariant.primary
                         : ShadButtonVariant.outline,
                     onPressed: () => controller.setRange(i),
-                    child: Text(
-                      AssetDetailController.ranges[i].$1,
-                    ),
+                    child: Text(AssetDetailController.ranges[i].$1),
                   ),
                 ),
               ],
@@ -342,10 +368,7 @@ class _AssetDetailChartSection extends StatelessWidget {
                 PriceLineChart(candles: candles),
                 if (candles.length >= 2) ...[
                   const SizedBox(height: 8),
-                  _PeriodStats(
-                    candles: candles,
-                    rangeLabel: rangeLabel,
-                  ),
+                  _PeriodStats(candles: candles, rangeLabel: rangeLabel),
                 ],
               ],
             ),
@@ -437,11 +460,7 @@ class _ExchangeMetaChip extends StatelessWidget {
     final blurb = exchangeDescription(name);
     final chip = _MetaChip(label: name);
     if (blurb == null) return chip;
-    return AppTooltip(
-      message: blurb,
-      wrapDetector: true,
-      child: chip,
-    );
+    return AppTooltip(message: blurb, wrapDetector: true, child: chip);
   }
 }
 
@@ -471,10 +490,7 @@ class _MetaChip extends StatelessWidget {
 }
 
 class _PeriodStats extends StatelessWidget {
-  const _PeriodStats({
-    required this.candles,
-    required this.rangeLabel,
-  });
+  const _PeriodStats({required this.candles, required this.rangeLabel});
 
   final List<Candle> candles;
   final String rangeLabel;
@@ -501,18 +517,16 @@ class _PeriodStats extends StatelessWidget {
     }
     final volume = candles.last.volume;
 
-    final changeColor =
-        up ? BrandColors.gainOf(context) : BrandColors.lossOf(context);
+    final changeColor = up
+        ? BrandColors.gainOf(context)
+        : BrandColors.lossOf(context);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '$rangeLabel range',
-            style: theme.textTheme.muted,
-          ),
+          Text('$rangeLabel range', style: theme.textTheme.muted),
           const SizedBox(height: 8),
           Wrap(
             spacing: 16,
@@ -520,7 +534,8 @@ class _PeriodStats extends StatelessWidget {
             children: [
               MetricStat(
                 label: 'Change',
-                value: '${formatSignedMoney(change)}  '
+                value:
+                    '${formatSignedMoney(change)}  '
                     '${formatPercent(changePercent)}',
                 valueColor: changeColor,
               ),
@@ -533,10 +548,7 @@ class _PeriodStats extends StatelessWidget {
                 value: formatDisplayMoney(low, priceFormat),
               ),
               if (volume != null)
-                MetricStat(
-                  label: 'Volume',
-                  value: formatCompactNumber(volume),
-                ),
+                MetricStat(label: 'Volume', value: formatCompactNumber(volume)),
             ],
           ),
         ],

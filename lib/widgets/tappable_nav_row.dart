@@ -1,7 +1,10 @@
 import 'package:flutter/widgets.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-/// Quiet borderless row that navigates somewhere — primary chevron signals push.
+/// Quiet borderless row that navigates somewhere.
+///
+/// Affordance is the card + [SystemMouseCursors.click] + semantics; the
+/// trailing chevron is optional chrome (on by default for push-style lists).
 class TappableNavRow extends StatelessWidget {
   const TappableNavRow({
     super.key,
@@ -9,6 +12,7 @@ class TappableNavRow extends StatelessWidget {
     required this.leading,
     this.trailing,
     this.compact = false,
+    this.showChevron = true,
   });
 
   final VoidCallback onTap;
@@ -17,6 +21,9 @@ class TappableNavRow extends StatelessWidget {
 
   /// Tighter padding and chevron for dense Markets / Crypto lists.
   final bool compact;
+
+  /// When false, omit the trailing chevron (e.g. quote rows that put ⋯ there).
+  final bool showChevron;
 
   @override
   Widget build(BuildContext context) {
@@ -48,13 +55,14 @@ class TappableNavRow extends StatelessWidget {
                       child: trailing!,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  if (showChevron) const SizedBox(width: 8),
                 ],
-                Icon(
-                  LucideIcons.chevronRight,
-                  color: theme.colorScheme.primary,
-                  size: compact ? 16 : 20,
-                ),
+                if (showChevron)
+                  Icon(
+                    LucideIcons.chevronRight,
+                    color: theme.colorScheme.primary,
+                    size: compact ? 16 : 20,
+                  ),
               ],
             ),
           ),

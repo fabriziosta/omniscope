@@ -4,22 +4,20 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../core/brand_colors.dart';
 import '../core/formatting.dart';
-import '../data/agents/agent_launch.dart';
 import '../data/market/models.dart';
 import '../data/settings/display_settings.dart';
 import '../data/settings/favorites_repository.dart';
-import '../features/agents/agent_launch_actions.dart';
-import 'agent_launch_button.dart';
 import 'app_text.dart';
-import 'app_tooltip.dart';
-import 'overflow_actions_menu.dart';
+import 'asset_actions_menu.dart';
 import 'tappable_nav_row.dart';
 
 /// Shared Markets / Crypto quote row — respects [ListDensity] and [PriceFormat].
 ///
 /// Both densities keep a two-line identity (symbol + name/venue) so the row is
 /// readable before opening asset detail; compact only tightens padding/gaps.
-/// On narrow windows, secondary CTAs collapse into a ⋯ menu.
+/// Membership icons sit beside the symbol; favorite, ask-agents, and
+/// invest-interest actions live in a trailing [AssetActionsMenu] so later
+/// per-asset options can be added there.
 class QuoteListTile extends StatelessWidget {
   const QuoteListTile({
     super.key,
@@ -38,17 +36,18 @@ class QuoteListTile extends StatelessWidget {
   final VoidCallback onTap;
   final ListDensity density;
 
-  /// Optional venue id for crypto rows (display / future routing); stars use
-  /// the shared Favorites list by symbol only.
+  /// Optional venue id for crypto rows. Favorites match on symbol only.
+  /// When set, **Ask agents** also offers Spot primer for this venue.
   final String? cryptoExchangeId;
 
-  /// Hide the star (e.g. non-quote surfaces). Defaults to on.
+  /// Include add/remove favorites in the ⋯ menu. Defaults to on.
   final bool showFavorite;
 
-  /// Hide the invest-interest target. Defaults to on for Markets quote rows.
+  /// Include add/remove invest interest in the ⋯ menu. Defaults to on.
   final bool showInvestInterest;
 
-  /// Sparkles control that deep-links into Investigate for this symbol.
+  /// Include **Ask agents** (Investigate, Trade check, and Spot primer on
+  /// crypto rows) in the ⋯ menu.
   final bool showInvestigate;
 
   /// Optional You/Agent chip (Invest interest pane).
@@ -71,107 +70,29 @@ class QuoteListTile extends StatelessWidget {
     final changeText =
         '${formatSignedMoney(quote.change)}  ${formatPercent(quote.changePercent)}';
     final subtitle = quote.listSubtitle;
-    final semanticsLabel =
-        '${quote.symbol}${subtitle == null ? '' : ', $subtitle'}, '
-        'price $priceText, change $changeText';
+    final badgeSize = compact ? 14.0 : 16.0;
 
-    final favorited = showFavorite &&
+    final favorited =
+        showFavorite &&
         context.select<FavoritesRepository, bool>(
           (f) => f.isFavorite(quote.symbol),
         );
-    final investMarked = showInvestInterest &&
+    final investMarked =
+        showInvestInterest &&
         context.select<FavoritesRepository, bool>(
           (f) => f.isInvestInterest(quote.symbol),
         );
 
-    final favoriteButton = showFavorite
-        ? _FavoriteStarButton(
-            symbol: quote.symbol,
-            compact: compact,
-            favorited: favorited,
-          )
-        : null;
-    final investInterestButton = showInvestInterest
-        ? _InvestInterestButton(
-            symbol: quote.symbol,
-            compact: compact,
-            marked: investMarked,
-          )
-        : null;
-    final isCryptoRow = cryptoExchangeId != null;
-    final launchIntent = isCryptoRow
-        ? AgentLaunchIntent.explainCryptoSpot
-        : AgentLaunchIntent.investigate;
-    final investigateButton = showInvestigate
-        ? AgentLaunchButton(
-            symbol: quote.symbol,
-            intent: launchIntent,
-            exchangeId: cryptoExchangeId,
-            iconOnly: true,
-          )
-        : null;
-
-    final overflowActions = <OverflowAction>[
-      if (showInvestigate) ...[
-        if (isCryptoRow)
-          OverflowAction(
-            label: AgentLaunchIntent.explainCryptoSpot.ctaLabel,
-            icon: LucideIcons.bitcoin,
-            onTap: () {
-              AgentLaunchActions.launch(
-                context,
-                intent: AgentLaunchIntent.explainCryptoSpot,
-                symbol: quote.symbol,
-                exchangeId: cryptoExchangeId,
-              );
-            },
-          ),
-        OverflowAction(
-          label: AgentLaunchIntent.investigate.ctaLabel,
-          icon: LucideIcons.sparkles,
-          onTap: () {
-            AgentLaunchActions.launch(
-              context,
-              intent: AgentLaunchIntent.investigate,
-              symbol: quote.symbol,
-            );
-          },
-        ),
-        OverflowAction(
-          label: AgentLaunchIntent.tradeCheck.ctaLabel,
-          icon: LucideIcons.candlestickChart,
-          onTap: () {
-            AgentLaunchActions.launch(
-              context,
-              intent: AgentLaunchIntent.tradeCheck,
-              symbol: quote.symbol,
-            );
-          },
-        ),
-      ],
-      if (showInvestInterest)
-        OverflowAction(
-          label: investMarked
-              ? 'Remove from invest interest'
-              : 'Add to invest interest',
-          icon: LucideIcons.crosshair,
-          active: investMarked,
-          onTap: () {
-            context.read<FavoritesRepository>().toggleInvestInterest(
-                  quote.symbol,
-                );
-          },
-        ),
-      if (showFavorite)
-        OverflowAction(
-          label: favorited ? 'Remove from favorites' : 'Add to favorites',
-          icon: favorited ? LucideIcons.star : LucideIcons.starOff,
-          active: favorited,
-          onTap: () {
-            context.read<FavoritesRepository>().toggleFavorite(quote.symbol);
-          },
-        ),
+    final membershipBits = <String>[
+      if (favorited) 'favorited',
+      if (investMarked) 'in invest interest',
     ];
+    final semanticsLabel =
+        '${quote.symbol}${subtitle == null ? '' : ', $subtitle'}'
+        '${membershipBits.isEmpty ? '' : ', ${membershipBits.join(', ')}'}, '
+        'price $priceText, change $changeText';
+
+    final showActions = showFavorite || showInvestInterest || showInvestigate;
 
     final sourceChip = sourceLabel == null
         ? null
@@ -212,19 +133,28 @@ class QuoteListTile extends StatelessWidget {
                 style: theme.textTheme.large,
               ),
             ),
-            if (sourceChip != null) ...[
-              const SizedBox(width: 6),
-              sourceChip,
+            if (favorited) ...[
+              const SizedBox(width: 4),
+              Icon(
+                LucideIcons.star,
+                size: badgeSize,
+                color: theme.colorScheme.primary,
+              ),
             ],
+            if (investMarked) ...[
+              const SizedBox(width: 4),
+              Icon(
+                LucideIcons.crosshair,
+                size: badgeSize,
+                color: theme.colorScheme.primary,
+              ),
+            ],
+            if (sourceChip != null) ...[const SizedBox(width: 6), sourceChip],
           ],
         ),
         if (subtitle != null) ...[
           SizedBox(height: compact ? 1 : 2),
-          AppEllipsisText(
-            subtitle,
-            maxLines: 2,
-            style: theme.textTheme.muted,
-          ),
+          AppEllipsisText(subtitle, maxLines: 2, style: theme.textTheme.muted),
         ],
       ],
     );
@@ -233,10 +163,7 @@ class QuoteListTile extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: [
-        AppMoneyText(
-          priceText,
-          style: theme.textTheme.large,
-        ),
+        AppMoneyText(priceText, style: theme.textTheme.large),
         SizedBox(height: compact ? 1 : 2),
         AppMoneyText(
           changeText,
@@ -248,122 +175,25 @@ class QuoteListTile extends StatelessWidget {
     final row = TappableNavRow(
       onTap: onTap,
       compact: compact,
+      showChevron: false,
       leading: leading,
-      trailing: RowActionCluster(
-        actions: overflowActions,
-        inlineChildren: [
-          ?investigateButton,
-          ?investInterestButton,
-          if (favoriteButton != null) ...[
-            favoriteButton,
-            SizedBox(width: compact ? 4 : 8),
-          ],
-        ],
-        child: priceColumn,
-      ),
-    );
-
-    return Semantics(
-      button: true,
-      label: semanticsLabel,
-      child: row,
-    );
-  }
-}
-
-class _FavoriteStarButton extends StatelessWidget {
-  const _FavoriteStarButton({
-    required this.symbol,
-    required this.compact,
-    required this.favorited,
-  });
-
-  final String symbol;
-  final bool compact;
-  final bool favorited;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final label =
-        favorited ? 'Remove $symbol from favorites' : 'Add $symbol to favorites';
-
-    return Semantics(
-      button: true,
-      label: label,
-      child: AppTooltip(
-        message: favorited ? 'Remove from favorites' : 'Add to favorites',
-        wrapDetector: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            context.read<FavoritesRepository>().toggleFavorite(symbol);
-          },
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: Icon(
-                favorited ? LucideIcons.star : LucideIcons.starOff,
-                size: compact ? 18 : 20,
-                color: favorited
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.mutedForeground,
-              ),
+      trailing: !showActions
+          ? priceColumn
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: priceColumn),
+                AssetActionsMenu(
+                  symbol: quote.symbol,
+                  exchangeId: cryptoExchangeId,
+                  showFavorite: showFavorite,
+                  showInvestInterest: showInvestInterest,
+                  showAskAgents: showInvestigate,
+                ),
+              ],
             ),
-          ),
-        ),
-      ),
     );
-  }
-}
 
-class _InvestInterestButton extends StatelessWidget {
-  const _InvestInterestButton({
-    required this.symbol,
-    required this.compact,
-    required this.marked,
-  });
-
-  final String symbol;
-  final bool compact;
-  final bool marked;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final label = marked
-        ? 'Remove $symbol from invest interest'
-        : 'Add $symbol to invest interest';
-
-    return Semantics(
-      button: true,
-      label: label,
-      child: AppTooltip(
-        message: marked
-            ? 'Remove from invest interest'
-            : 'For agents — assets you want to invest in',
-        wrapDetector: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            context.read<FavoritesRepository>().toggleInvestInterest(symbol);
-          },
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: Icon(
-                LucideIcons.crosshair,
-                size: compact ? 18 : 20,
-                color: marked
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.mutedForeground,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    return Semantics(button: true, label: semanticsLabel, child: row);
   }
 }

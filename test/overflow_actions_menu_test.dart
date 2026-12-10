@@ -144,4 +144,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(investigated, isTrue);
   });
+
+  testWidgets('OverflowActionsMenu opens a nested group and goes back',
+      (tester) async {
+    var investigated = false;
+    await tester.pumpWidget(
+      ShadApp(
+        theme: ShadThemeData(
+          brightness: Brightness.light,
+          colorScheme: BrandColors.lightScheme(),
+        ),
+        home: ColoredBox(
+          color: const Color(0xFFFFFFFF),
+          child: Center(
+            child: OverflowActionsMenu(
+              actions: [
+                OverflowAction(
+                  label: 'Ask agents',
+                  icon: LucideIcons.sparkles,
+                  children: [
+                    OverflowAction(
+                      label: 'Investigate',
+                      icon: LucideIcons.sparkles,
+                      onTap: () => investigated = true,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(LucideIcons.ellipsisVertical));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask agents'), findsOneWidget);
+    expect(find.text('Investigate'), findsNothing);
+
+    await tester.tap(find.text('Ask agents'));
+    await tester.pumpAndSettle();
+    expect(find.text('Investigate'), findsOneWidget);
+
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(find.text('Investigate'), findsNothing);
+    expect(find.text('Ask agents'), findsOneWidget);
+
+    await tester.tap(find.text('Ask agents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Investigate'));
+    await tester.pumpAndSettle();
+    expect(investigated, isTrue);
+  });
 }

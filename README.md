@@ -14,8 +14,8 @@ Omniscope helps you **learn investing and manage personal finance** — browse m
 
 ## Features
 
-- **Markets** — Favorites, Invest interest, Indices, ETFs, Stocks, and enabled crypto exchanges (Spot pairs); star symbols; search curated tickers by name and open asset detail
-- **Asset detail** — price, day change, short overview (default symbols), 1M / 3M / 1Y chart, agent Trade check / Review (no manual Buy/Sell), plus research links in your browser
+- **Markets** — Favorites, Invest interest, Indices, ETFs, Stocks, and enabled crypto exchanges (Spot pairs); each symbol’s ⋯ menu favorites it, asks agents, or marks invest interest; search curated tickers by name and open asset detail
+- **Asset detail** — price, day change, short overview (default symbols), 1M / 3M / 1Y chart, ⋯ menu for favorites / ask agents / invest interest, agent Trade check / Review (no manual Buy/Sell), plus research links in your browser
 - **Portfolio** — practice paper trading (default $10,000 starting cash, configurable, local holdings, P&L, reset, allocation pie) plus **Live** balances when credentials are set (Crypto.com, Alpaca, …). Manage books from the Portfolio sidebar (**New practice** / **Connect live**) and each portfolio’s ⋯ menu (rename, diversification caps, nicknames, credentials). Caps (max position / min cash / max holdings) are enforced by Autopilot and followed by agents
 - **Agents** — connect AI helpers with your own API key and model; chat stays on device; each chat shows which portfolio it targets; trading roles can Confirm into a Practice book or a live exchange; open **P&L & pending** from the chat $ icon or ⋯ menu for that chat’s profit, loss, and orders still waiting for Confirm. **Schedule** runs while the app is open on all platforms; on **Android** it can also continue in the background (WorkManager) with system notifications for agent activity
 - **Activity** — alerts (also mirrored to Android system notifications when enabled), pending Confirm proposals, and a history of agent operations

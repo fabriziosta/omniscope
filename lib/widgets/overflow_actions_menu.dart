@@ -8,20 +8,32 @@ const double kRowActionsCollapseWidth = 480;
 
 /// Fixed popover width — [ShadPopover] overlays pass unbounded width, so flex
 /// children (and `width: double.infinity` on [ShadButton]) must not be used.
-const double kOverflowMenuWidth = 220;
+/// Wide enough for labels such as "Remove from invest interest" plus an icon.
+const double kOverflowMenuWidth = 260;
 
 /// One entry in an [OverflowActionsMenu] / collapsed [RowActionCluster].
+///
+/// A leaf action supplies [onTap]. A group supplies [children] and opens them
+/// in the same popover (with a back row) so menus can grow without a second
+/// trigger.
 class OverflowAction {
   const OverflowAction({
     required this.label,
     required this.icon,
-    required this.onTap,
+    this.onTap,
+    this.children = const [],
     this.active = false,
-  });
+  }) : assert(
+         onTap != null || children.length > 0,
+         'OverflowAction needs onTap or children',
+       );
 
   final String label;
   final IconData icon;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+
+  /// Nested actions shown after this row is chosen.
+  final List<OverflowAction> children;
 
   /// When true, icon/label use primary (e.g. favorited / marked).
   final bool active;
@@ -45,15 +57,77 @@ class OverflowActionsMenu extends StatefulWidget {
 class _OverflowActionsMenuState extends State<OverflowActionsMenu> {
   late final ShadPopoverController _controller = ShadPopoverController();
 
+  /// Groups the user has opened, outermost first. Empty shows [OverflowActionsMenu.actions].
+  final List<OverflowAction> _path = [];
+
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
   }
 
+  List<OverflowAction> get _visible =>
+      _path.isEmpty ? widget.actions : _path.last.children;
+
   void _run(OverflowAction action) {
+    if (action.children.isNotEmpty) {
+      setState(() => _path.add(action));
+      return;
+    }
+    final onTap = action.onTap;
+    if (onTap == null) return;
     _controller.hide();
-    action.onTap();
+    onTap();
+  }
+
+  void _back() {
+    if (_path.isEmpty) return;
+    setState(() => _path.removeLast());
+  }
+
+  void _toggle() {
+    if (!_controller.isOpen && _path.isNotEmpty) {
+      _path.clear();
+    }
+    _controller.toggle();
+  }
+
+  Widget _menuButton({
+    required ShadThemeData theme,
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+    bool active = false,
+    bool showChevron = false,
+  }) {
+    final accent = active
+        ? theme.colorScheme.primary
+        : theme.colorScheme.mutedForeground;
+    return ShadButton.ghost(
+      width: kOverflowMenuWidth,
+      expands: true,
+      mainAxisAlignment: MainAxisAlignment.start,
+      onPressed: onPressed,
+      leading: Icon(icon, size: 16, color: accent),
+      trailing: showChevron
+          ? Icon(
+              LucideIcons.chevronRight,
+              size: 16,
+              color: theme.colorScheme.mutedForeground,
+            )
+          : null,
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.small.copyWith(
+          color: active
+              ? theme.colorScheme.primary
+              : theme.colorScheme.foreground,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
   }
 
   @override
@@ -72,29 +146,21 @@ class _OverflowActionsMenuState extends State<OverflowActionsMenu> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final action in widget.actions)
-              ShadButton.ghost(
-                width: kOverflowMenuWidth,
-                mainAxisAlignment: MainAxisAlignment.start,
+            if (_path.isNotEmpty)
+              _menuButton(
+                theme: theme,
+                label: _path.last.label,
+                icon: LucideIcons.arrowLeft,
+                onPressed: _back,
+              ),
+            for (final action in _visible)
+              _menuButton(
+                theme: theme,
+                label: action.label,
+                icon: action.icon,
+                active: action.active,
+                showChevron: action.children.isNotEmpty,
                 onPressed: () => _run(action),
-                leading: Icon(
-                  action.icon,
-                  size: 16,
-                  color: action.active
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.mutedForeground,
-                ),
-                child: Text(
-                  action.label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.small.copyWith(
-                    color: action.active
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.foreground,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
               ),
           ],
         ),
@@ -109,7 +175,7 @@ class _OverflowActionsMenuState extends State<OverflowActionsMenu> {
             width: 44,
             height: 44,
             padding: EdgeInsets.zero,
-            onPressed: _controller.toggle,
+            onPressed: _toggle,
             child: Icon(
               LucideIcons.ellipsisVertical,
               size: 18,

@@ -21,6 +21,7 @@ When designing or changing Omniscope UI, **proactively suggest** where an AI age
 - Pass the **symbol**; set `autoRun` through the shared helper so chat runs the Genkit orchestrator (tools + specialty prompts).
 - Mobile-first: with an LLM key configured, open Agents → **reuse an empty chat** with the same intent title when one exists, otherwise create one (e.g. `Investigate asset AAPL`) → draft the matching starter into the composer (user sends; do not auto-send). `goToAgentChat` clears pushed tab overlays (Asset detail from a focus chip, etc.) so the Agents chat is visible. Without a key, send the user to Settings → Agents (`goToSettings(sectionId: 'connections')` — legacy deep-link id still opens Agents).
 - Brand / shadcn only — no ad-hoc Material menus.
+- Markets / crypto quote rows and asset detail share [`AssetActionsMenu`](lib/widgets/asset_actions_menu.dart) (⋯): favorites, Ask agents (Investigate / Trade check / Spot primer on crypto), invest interest. Wire new per-asset actions there — not a separate sparkles dropdown on asset detail.
 
 ```dart
 // ❌ BAD — Agents tab only; asset detail has no path into chat
