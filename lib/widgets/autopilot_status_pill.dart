@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
+
+import 'labeled_toggle_status_pill.dart';
 
 /// Auto-approve (Autopilot) status chip (Paper/Live-style [ShadBadge]).
 ///
@@ -15,8 +16,10 @@ class AutopilotStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return enabled
-        ? const ShadBadge(child: Text('Auto-approve: on'))
-        : const ShadBadge.secondary(child: Text('Auto-approve: off'));
+    return LabeledToggleStatusPill(
+      onLabel: 'Auto-approve: on',
+      offLabel: 'Auto-approve: off',
+      enabled: enabled,
+    );
   }
 }

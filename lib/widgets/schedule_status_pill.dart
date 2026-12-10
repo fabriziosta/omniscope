@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -9,12 +7,16 @@ import '../data/agents/chat_schedule.dart';
 import '../data/settings/favorites_repository.dart';
 import '../features/agents/agent_schedule_coordinator.dart';
 import 'app_tooltip.dart';
+import 'schedule_ui_clock.dart';
 
 /// Schedule on/off chip for Agents sidebar rows (not the chat title).
 ///
 /// Shows **Schedule: on** / **Schedule: off**. When on, tooltip includes the
 /// next-run / cadence detail (`every 1h · Next in 12m`).
-class ScheduleStatusPill extends StatefulWidget {
+///
+/// Uses the shared [ScheduleUiClock] (one timer for the Agents tab) instead of
+/// a per-row periodic timer.
+class ScheduleStatusPill extends StatelessWidget {
   const ScheduleStatusPill({
     super.key,
     required this.chatId,
@@ -23,30 +25,9 @@ class ScheduleStatusPill extends StatefulWidget {
   final String chatId;
 
   @override
-  State<ScheduleStatusPill> createState() => _ScheduleStatusPillState();
-}
-
-class _ScheduleStatusPillState extends State<ScheduleStatusPill> {
-  Timer? _ticker;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final thread = context.select(
-      (AgentChatRepository r) => r.threadFor(widget.chatId),
+      (AgentChatRepository r) => r.threadFor(chatId),
     );
     final enabled = thread.scheduleEnabled;
     if (!enabled) {
@@ -54,12 +35,12 @@ class _ScheduleStatusPillState extends State<ScheduleStatusPill> {
     }
 
     final running = context.select<AgentScheduleCoordinator, bool>(
-      (c) => c.isInFlightFor(widget.chatId),
+      (c) => c.isInFlightFor(chatId),
     );
     final investInterest = context.select<FavoritesRepository, List<String>>(
       (f) => f.investInterestSymbols,
     );
-    final now = DateTime.now().toUtc();
+    final now = context.select<ScheduleUiClock, DateTime>((c) => c.now);
     final detail = ChatSchedule.pillLabel(thread, now, running: running);
     final tooltip = ChatSchedule.tradeCheckTooltip(
       thread,

@@ -131,12 +131,21 @@ class AgentChatMessage {
   }
 
   /// Assistant body for display when linked proposal cards carry the ops JSON.
+  ///
+  /// User Run turns that prepend a Market snapshot show only the prompt here;
+  /// see [marketSnapshotPreamble] for the collapsed disclosure body.
   String get displayContent {
+    if (role == AgentChatRole.user) {
+      return stripMarketSnapshotPreamble(content);
+    }
     if (role != AgentChatRole.assistant || proposalIds.isEmpty) {
       return content;
     }
     return stripLinkedProposalJson(content);
   }
+
+  /// Market snapshot text prepended before `\n---\n\n` on Run turns, if any.
+  String? get marketSnapshotPreamble => marketSnapshotPreambleOf(content);
 
   /// Removes fenced ```json``` blocks so cards / operation rows own the ops.
   static String stripLinkedProposalJson(String raw) {
@@ -145,6 +154,25 @@ class AgentChatMessage {
       '',
     );
     return stripped.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+
+  /// Strip Market snapshot preamble (`…\n\n---\n\n` prompt) from a user turn.
+  static String stripMarketSnapshotPreamble(String raw) {
+    final marker = RegExp(r'\n---\n\n');
+    final match = marker.firstMatch(raw);
+    if (match != null) {
+      return raw.substring(match.end).trim();
+    }
+    return raw.trim();
+  }
+
+  /// Returns the snapshot block before `\n---\n\n`, or null when absent.
+  static String? marketSnapshotPreambleOf(String raw) {
+    final marker = RegExp(r'\n---\n\n');
+    final match = marker.firstMatch(raw);
+    if (match == null) return null;
+    final snapshot = raw.substring(0, match.start).trim();
+    return snapshot.isEmpty ? null : snapshot;
   }
 
   static String formatGenerationDuration(int ms) {

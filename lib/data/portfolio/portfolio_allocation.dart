@@ -1,3 +1,4 @@
+import '../../core/symbols.dart';
 import '../venues/exchange_portfolio.dart';
 import 'models.dart';
 import 'portfolio_diversification_settings.dart';
@@ -258,10 +259,6 @@ class PortfolioAllocation {
     );
   }
 
-  static String _normalizeSymbol(String symbol) {
-    final raw = symbol.trim().toUpperCase();
-    if (raw.isEmpty) return '';
-    if (raw.contains('_')) return raw.split('_').first;
-    return raw;
-  }
+  static String _normalizeSymbol(String symbol) =>
+      OmniscopeSymbols.allocationAssetKey(symbol);
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
+
+import 'labeled_toggle_status_pill.dart';
 
 /// Shared-memory status chip (mirrors [AutopilotStatusPill]).
 ///
@@ -15,8 +16,10 @@ class MemoryStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return enabled
-        ? const ShadBadge(child: Text('Memory: on'))
-        : const ShadBadge.secondary(child: Text('Memory: off'));
+    return LabeledToggleStatusPill(
+      onLabel: 'Memory: on',
+      offLabel: 'Memory: off',
+      enabled: enabled,
+    );
   }
 }

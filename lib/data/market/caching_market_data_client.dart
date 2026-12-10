@@ -36,13 +36,14 @@ class CachingMarketDataClient implements MarketDataClient {
     final now = _clock();
     final resultBySymbol = <String, Quote>{};
     final missing = <String>[];
+    final missingKeys = <String>{};
 
     for (final symbol in symbols) {
       final key = _quoteKey(symbol);
       final cached = _quotes[key];
       if (cached != null && !cached.isExpired(now, quoteTtl)) {
         resultBySymbol[symbol] = cached.value;
-      } else if (!missing.contains(symbol)) {
+      } else if (missingKeys.add(key)) {
         missing.add(symbol);
       }
     }
@@ -99,7 +100,8 @@ class CachingMarketDataClient implements MarketDataClient {
     final now = _clock();
     final cached = _history[key];
     if (cached != null && !cached.isExpired(now, historyTtl)) {
-      return Future.value(List<Candle>.from(cached.value));
+      // Callers treat candles as read-only; avoid allocating a copy on every hit.
+      return Future.value(List<Candle>.unmodifiable(cached.value));
     }
 
     final existing = _inflightHistory[key];
@@ -112,8 +114,9 @@ class CachingMarketDataClient implements MarketDataClient {
           range: range,
           interval: interval,
         );
-        _history[key] = _Timed(List<Candle>.from(candles), _clock());
-        return List<Candle>.from(candles);
+        final stored = List<Candle>.unmodifiable(candles);
+        _history[key] = _Timed(stored, _clock());
+        return stored;
       } finally {
         _inflightHistory.remove(key);
       }

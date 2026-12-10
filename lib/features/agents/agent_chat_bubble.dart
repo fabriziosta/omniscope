@@ -11,6 +11,7 @@ import '../../widgets/agent_markdown_body.dart';
 import '../../widgets/app_text.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
+import '../../widgets/themed_accordion_item.dart';
 import 'agent_proposal_cards.dart';
 
 class ChatBubble extends StatelessWidget {
@@ -38,6 +39,7 @@ class ChatBubble extends StatelessWidget {
   final bool busy;
 
   Future<void> _copyAnswer(BuildContext context) async {
+    // Copy the visible prompt / answer — not the collapsed Market snapshot.
     final text = message.displayContent.trim();
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
@@ -66,6 +68,7 @@ class ChatBubble extends StatelessWidget {
         : theme.colorScheme.secondaryForeground;
     final meta = message.generationMetaLabel;
     final body = message.displayContent;
+    final snapshot = isUser ? message.marketSnapshotPreamble : null;
     final showAssistantMeta = !isUser &&
         (body.trim().isNotEmpty || meta != null);
     final showUserMeta = isUser && meta != null;
@@ -122,15 +125,40 @@ class ChatBubble extends StatelessWidget {
                               ),
                             ),
                           ),
-                        if (isUser)
+                        if (isUser) ...[
                           Text(
                             body,
                             style: theme.textTheme.small.copyWith(
                               color: fg,
                               height: 1.4,
                             ),
-                          )
-                        else if (body.trim().isNotEmpty)
+                          ),
+                          if (snapshot != null && snapshot.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: ShadAccordion<String>(
+                                children: [
+                                  ThemedAccordionItem<String>(
+                                    value: 'snapshot',
+                                    title: Text(
+                                      'Market snapshot',
+                                      style: theme.textTheme.small.copyWith(
+                                        color: fg.withValues(alpha: 0.85),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      snapshot,
+                                      style: theme.textTheme.small.copyWith(
+                                        color: fg.withValues(alpha: 0.9),
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ] else if (body.trim().isNotEmpty)
                           AgentMarkdownBody(
                             data: body,
                             style: theme.textTheme.small.copyWith(

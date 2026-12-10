@@ -6,43 +6,27 @@ import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../core/shell_navigation.dart';
-import '../../data/agents/agent_activity_repository.dart';
-import '../../data/agents/agent_app_settings.dart';
 import '../../data/agents/agent_chat_repository.dart';
 import '../../data/agents/chat_models.dart';
 import '../../data/agents/chat_schedule.dart';
-import '../../data/agents/agent_memory_repository.dart';
 import '../../data/agents/agent_role_prompts.dart';
-import '../../data/agents/agents_repository.dart';
-import '../../data/agents/genkit/genkit_agent_runner.dart';
 import '../../data/agents/invest_interest_proposal.dart';
-import '../../data/agents/invest_interest_proposal_repository.dart';
-import '../../data/agents/llm_runtime_settings.dart';
 import '../../data/agents/trade_proposal.dart';
-import '../../data/agents/trade_proposal_repository.dart';
-import '../../data/crypto/crypto_exchange_registry.dart';
-import '../../data/market/market_data_client.dart';
-import '../../data/portfolio/portfolio_repository.dart';
-import '../../data/portfolio/portfolio_settings_repository.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../data/settings/favorites_repository.dart';
 import '../../data/settings/settings_listen_keys.dart';
-import '../../data/trading/broker_exchange_registry.dart';
-import '../../data/trading/trade_executor.dart';
-import '../../widgets/app_dialog.dart';
-import '../../widgets/app_empty_view.dart';
 import '../../widgets/app_haptics.dart';
-import '../../widgets/app_progress.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
 import '../../widgets/subscreen_app_bar.dart';
-import 'agent_chat_bubble.dart';
 import 'agent_chat_controller.dart';
-import 'agent_schedule_coordinator.dart';
-import 'agent_starter_chips.dart';
+import 'agent_chat_controller_factory.dart';
 import 'agent_chat_options_menu.dart';
+import 'agent_chat_transcript.dart';
+import 'agent_schedule_coordinator.dart';
 import 'chat_activity_overview.dart';
+import 'trade_proposal_confirm_flow.dart';
 
 class AgentChatScreen extends StatelessWidget {
   const AgentChatScreen({
@@ -84,32 +68,10 @@ class AgentChatScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
-      create: (context) {
-        final schedule = context.read<AgentScheduleCoordinator>();
-        return AgentChatController(
-          chatId: chatId,
-          agents: context.read<AgentsRepository>(),
-          chats: context.read<AgentChatRepository>(),
-          marketData: context.read<MarketDataClient>(),
-          agentRunner: context.read<GenkitAgentRunner>(),
-          tradeExecutor: context.read<TradeExecutor>(),
-          proposals: context.read<TradeProposalRepository>(),
-          activity: context.read<AgentActivityRepository>(),
-          cryptoRegistry: context.read<CryptoExchangeRegistry>(),
-          brokerRegistry: context.read<BrokerExchangeRegistry>(),
-          dataSources: context.read<DataSourceSettings>(),
-          portfolio: context.read<PortfolioRepository>(),
-          portfolioSettings: context.read<PortfolioSettingsRepository>(),
-          secrets: context.read<EnvSecretsRepository>(),
-          llmRuntime: context.read<LlmRuntimeSettings>(),
-          appSettings: context.read<AgentAppSettings>(),
-          favorites: context.read<FavoritesRepository>(),
-          agentMemory: context.read<AgentMemoryRepository>(),
-          investInterestProposals:
-              context.read<InvestInterestProposalRepository>(),
-          scheduleInFlight: () => schedule.isInFlightFor(chatId),
-        );
-      },
+      create: (context) => AgentChatControllerFactory.fromContext(
+        context,
+        chatId: chatId,
+      ),
       child: _AgentChatView(
         chatId: chatId,
         initialSymbol: initialSymbol,
@@ -449,72 +411,22 @@ class _AgentChatViewState extends State<_AgentChatView> {
     }
     final targetId = controller.linkedPortfolioId();
     final label = controller.portfolioDisplayName(targetId);
-    var acknowledgeStrategy = false;
-    final strategyBits = <String>[
-      if (proposal.needsScheduleRevalidation)
-        'This order is deferred to Schedule revalidation.',
-      if (!proposal.riskApproved)
-        'The agent did not risk-approve this trade.',
-    ];
-    if (strategyBits.isNotEmpty) {
-      if (!mounted) return;
-      final proceed = await showAppDialog<bool>(
-        context: context,
-        builder: (context) => ShadDialog.alert(
-          title: const Text('Strategy warning'),
-          description: Text(
-            '${strategyBits.join('\n')}\n\nConfirm anyway for $label?',
-          ),
-          actions: [
-            ShadButton.outline(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            ShadButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Continue'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
-      acknowledgeStrategy = true;
-    }
-    final warning = await controller.evaluateDiversificationRails(
-      proposal,
-      portfolioId: targetId,
+    if (!mounted) return;
+    final acks = await promptTradeConfirm(
+      context: context,
+      proposal: proposal,
+      portfolioLabel: label,
+      evaluateDiversificationWarning: () => controller.evaluateDiversificationRails(
+        proposal,
+        portfolioId: targetId,
+      ),
     );
-    var acknowledgeDiversification = false;
-    if (warning != null) {
-      if (!mounted) return;
-      final proceed = await showAppDialog<bool>(
-        context: context,
-        builder: (context) => ShadDialog.alert(
-          title: const Text('Diversification warning'),
-          description: Text(
-            'This trade would break diversification for $label:\n\n'
-            '$warning\n\nContinue anyway?',
-          ),
-          actions: [
-            ShadButton.outline(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            ShadButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Continue'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
-      acknowledgeDiversification = true;
-    }
+    if (acks == null || !mounted) return;
     final err = await controller.confirmProposal(
       proposal.id,
       targetPortfolioId: targetId,
-      acknowledgeDiversificationWarning: acknowledgeDiversification,
-      acknowledgeStrategyWarning: acknowledgeStrategy,
+      acknowledgeDiversificationWarning: acks.acknowledgeDiversification,
+      acknowledgeStrategyWarning: acks.acknowledgeStrategy,
     );
     if (!mounted) return;
     if (err != null) {
@@ -581,7 +493,7 @@ class _AgentChatViewState extends State<_AgentChatView> {
             ),
             _AgentChatStatusHint(chatId: widget.chatId),
             Expanded(
-              child: _AgentChatMessageArea(
+              child: AgentChatMessageArea(
                 chatId: widget.chatId,
                 scrollController: _scrollController,
                 selectedStarterRoleId: _selectedStarterRoleId,
@@ -593,7 +505,7 @@ class _AgentChatViewState extends State<_AgentChatView> {
               ),
             ),
             SelectionContainer.disabled(
-              child: _AgentChatComposer(
+              child: AgentChatComposer(
                 chatId: widget.chatId,
                 composer: _composer,
                 composerFocus: _composerFocus,
@@ -771,236 +683,6 @@ class _AgentChatStatusHintState extends State<_AgentChatStatusHint> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Text(copy, style: theme.textTheme.muted),
-    );
-  }
-}
-
-class _AgentChatMessageArea extends StatelessWidget {
-  const _AgentChatMessageArea({
-    required this.chatId,
-    required this.scrollController,
-    required this.selectedStarterRoleId,
-    required this.onDraftStarter,
-    required this.onConfirmProposal,
-    required this.onDismissProposal,
-    required this.onConfirmInvestInterest,
-    required this.onDismissInvestInterest,
-  });
-
-  final String chatId;
-  final ScrollController scrollController;
-  final String? selectedStarterRoleId;
-  final void Function(String roleId) onDraftStarter;
-  final Future<void> Function(TradeProposal) onConfirmProposal;
-  final Future<void> Function(TradeProposal) onDismissProposal;
-  final Future<void> Function(InvestInterestProposal) onConfirmInvestInterest;
-  final Future<void> Function(InvestInterestProposal) onDismissInvestInterest;
-
-  @override
-  Widget build(BuildContext context) {
-    final messages = context.select<AgentChatRepository, List<AgentChatMessage>>(
-      (r) => r.threadFor(chatId).messages,
-    );
-    final ready = context.select<AgentChatController, bool>(
-      (c) => c.hasLlmEndpoint,
-    );
-    final sending = context.select<AgentChatController, bool>(
-      (c) => c.sending,
-    );
-    // Fingerprint only — enabledRoles allocates a new List every call, which
-    // would trip select's == and rebuild forever (pumpAndSettle hang).
-    context.select<AgentChatController, String>(
-      (c) => c.enabledRoles.map((r) => r.id).join('\u0001'),
-    );
-    final starters = context.read<AgentChatController>().enabledRoles;
-    final handsOff = context.select<AgentChatRepository, bool>(
-      (r) => r.threadFor(chatId).isHandsOff,
-    );
-
-    if (messages.isEmpty) {
-      if (handsOff) {
-        return const AppEmptyView(
-          'Hands-off chat — scheduled Runs will appear here.',
-        );
-      }
-      if (ready && starters.isNotEmpty) {
-        return StarterPromptList(
-          roles: starters,
-          enabled: !sending,
-          selectedRoleId: selectedStarterRoleId,
-          onSelect: onDraftStarter,
-        );
-      }
-      return AppEmptyView(
-        ready
-            ? 'Start a conversation — ask anything below.'
-            : 'Configure a provider key first, then come back.',
-      );
-    }
-
-    return ListView.builder(
-      controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      itemCount: messages.length,
-      itemBuilder: (context, index) {
-        final message = messages[index];
-        return _AgentChatMessageTile(
-          message: message,
-          onConfirmProposal: onConfirmProposal,
-          onDismissProposal: onDismissProposal,
-          onConfirmInvestInterest: onConfirmInvestInterest,
-          onDismissInvestInterest: onDismissInvestInterest,
-        );
-      },
-    );
-  }
-}
-
-class _AgentChatMessageTile extends StatelessWidget {
-  const _AgentChatMessageTile({
-    required this.message,
-    required this.onConfirmProposal,
-    required this.onDismissProposal,
-    required this.onConfirmInvestInterest,
-    required this.onDismissInvestInterest,
-  });
-
-  final AgentChatMessage message;
-  final Future<void> Function(TradeProposal) onConfirmProposal;
-  final Future<void> Function(TradeProposal) onDismissProposal;
-  final Future<void> Function(InvestInterestProposal) onConfirmInvestInterest;
-  final Future<void> Function(InvestInterestProposal) onDismissInvestInterest;
-
-  @override
-  Widget build(BuildContext context) {
-    final ids = message.proposalIds;
-    // Fingerprint so multi-proposal cards refresh after Autopilot fills.
-    context.select<TradeProposalRepository, String>(
-      (r) => [
-        for (final id in ids) '$id:${r.byId(id)?.status.name ?? ''}',
-      ].join('|'),
-    );
-    context.select<InvestInterestProposalRepository, String>(
-      (r) => [
-        for (final id in ids) '$id:${r.byId(id)?.status.name ?? ''}',
-      ].join('|'),
-    );
-
-    final tradeProposals = <TradeProposal>[
-      for (final id in ids)
-        ?context.read<TradeProposalRepository>().byId(id),
-    ];
-    InvestInterestProposal? investProposal;
-    for (final id in ids) {
-      final ii = context.read<InvestInterestProposalRepository>().byId(id);
-      if (ii != null) {
-        investProposal = ii;
-        break;
-      }
-    }
-    final busy = context.select<AgentChatController, bool>(
-      (c) => c.actingOnProposal,
-    );
-
-    final investPending = investProposal != null &&
-        investProposal.status == InvestInterestProposalStatus.pending;
-
-    return ChatBubble(
-      key: ValueKey(message.id),
-      message: message,
-      proposals: tradeProposals,
-      proposal: tradeProposals.isEmpty ? null : tradeProposals.first,
-      investInterestProposal: investProposal,
-      busy: busy,
-      onConfirmProposal: (p) => onConfirmProposal(p),
-      onDismissProposal: (p) => onDismissProposal(p),
-      onConfirm: investPending
-          ? () => onConfirmInvestInterest(investProposal!)
-          : null,
-      onDismiss: investPending
-          ? () => onDismissInvestInterest(investProposal!)
-          : null,
-    );
-  }
-}
-
-class _AgentChatComposer extends StatelessWidget {
-  const _AgentChatComposer({
-    required this.chatId,
-    required this.composer,
-    required this.composerFocus,
-    required this.onSend,
-  });
-
-  final String chatId;
-  final TextEditingController composer;
-  final FocusNode composerFocus;
-  final Future<void> Function() onSend;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final sending = context.select<AgentChatController, bool>(
-      (c) => c.sending,
-    );
-    final ready = context.select<AgentChatController, bool>(
-      (c) => c.hasLlmEndpoint,
-    );
-    final thread = context.select<AgentChatRepository, AgentChatThread>(
-      (r) => r.threadFor(chatId),
-    );
-    final handsOff = thread.isHandsOff;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (sending)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: AppProgress(),
-          ),
-        if (handsOff)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Text(
-              'Composer locked · Autopilot + Schedule. Turn either off in ⋯ '
-              'to send messages.',
-              style: theme.textTheme.muted,
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: ShadInput(
-                    controller: composer,
-                    focusNode: composerFocus,
-                    placeholder: const Text('Message…'),
-                    minLines: 2,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) {
-                      if (!sending && ready) onSend();
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  height: 44,
-                  child: ShadButton(
-                    enabled: !sending && ready,
-                    onPressed: onSend,
-                    child: const Text('Send'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 }

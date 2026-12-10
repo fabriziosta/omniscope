@@ -377,6 +377,15 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final onActivity = context.select<ShellNavigationController, bool>(
+      (n) => n.tabIndex == ShellNavigationController.activityTabIndex,
+    );
+    // IndexedStack keeps this tab mounted — skip heavy repo watches while
+    // another shell tab is visible; rebuild when Activity becomes current.
+    if (!onActivity) {
+      return const SizedBox.expand();
+    }
+
     final theme = ShadTheme.of(context);
     final activity = context.watch<AgentActivityRepository>();
     final proposals = context.watch<TradeProposalRepository>();

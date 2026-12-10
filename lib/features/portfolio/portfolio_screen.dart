@@ -2,15 +2,11 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../core/brand_colors.dart';
 import '../../core/fade_page_route.dart';
 import '../../core/formatting.dart';
-import '../../data/agents/agent_launch.dart';
+import '../../core/shell_navigation.dart';
 import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/market_data_client.dart';
-import '../../data/market/models.dart';
-import '../../data/portfolio/models.dart';
-import '../../data/portfolio/portfolio_allocation.dart';
 import '../../data/portfolio/portfolio_catalog.dart';
 import '../../data/portfolio/portfolio_repository.dart';
 import '../../data/portfolio/portfolio_settings_repository.dart';
@@ -19,20 +15,12 @@ import '../../data/settings/display_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
 import '../../data/settings/settings_listen_keys.dart';
 import '../../data/trading/broker_exchange_registry.dart';
-import '../../data/venues/exchange_portfolio.dart';
-import '../../widgets/agent_launch_button.dart';
-import '../../widgets/allocation_pie_chart.dart';
-import '../../widgets/app_progress.dart';
-import '../../widgets/app_text.dart';
-import '../../widgets/app_tooltip.dart';
 import '../../widgets/master_detail_shell.dart';
-import '../../widgets/metric_stat.dart';
-import '../../widgets/overflow_actions_menu.dart';
-import '../../widgets/summary_well.dart';
-import '../../widgets/tappable_nav_row.dart';
-import '../agents/agent_launch_actions.dart';
 import '../asset_detail/asset_detail_screen.dart';
+import 'portfolio_holding_tiles.dart';
+import 'portfolio_live_body.dart';
 import 'portfolio_options_menu.dart';
+import 'portfolio_practice_body.dart';
 import 'portfolio_screen_controller.dart';
 
 class PortfolioScreen extends StatelessWidget {
@@ -66,7 +54,12 @@ class _PortfolioViewState extends State<_PortfolioView> {
   String _selectedId = PortfolioDescriptor.practiceId;
   DataSourceSettings? _dataSources;
   PortfolioRepository? _portfolio;
+  ShellNavigationController? _shellNav;
   List<String> _holdingsSymbols = const [];
+  var _wasHomeTab = true;
+
+  bool get _isHomeTabVisible =>
+      _shellNav?.tabIndex == ShellNavigationController.homeTabIndex;
 
   @override
   void didChangeDependencies() {
@@ -85,17 +78,38 @@ class _PortfolioViewState extends State<_PortfolioView> {
           for (final h in book.state.holdings) h.symbol,
       ];
     }
+    final nextShell = context.read<ShellNavigationController>();
+    if (!identical(_shellNav, nextShell)) {
+      _shellNav?.removeListener(_onShellNavChanged);
+      _shellNav = nextShell..addListener(_onShellNavChanged);
+      _wasHomeTab = _isHomeTabVisible;
+    }
   }
 
   @override
   void dispose() {
     _dataSources?.removeListener(_onDataSourcesChanged);
     _portfolio?.removeListener(_onPortfolioChanged);
+    _shellNav?.removeListener(_onShellNavChanged);
     super.dispose();
   }
 
-  void _onDataSourcesChanged() {
+  void _onShellNavChanged() {
     if (!mounted) return;
+    final onHome = _isHomeTabVisible;
+    if (onHome && !_wasHomeTab) {
+      // Refresh when returning to Home — events while off-tab were skipped.
+      final controller = context.read<PortfolioScreenController>();
+      controller.refreshQuotes();
+      if (controller.hasLive) {
+        controller.refreshLivePortfolios();
+      }
+    }
+    _wasHomeTab = onHome;
+  }
+
+  void _onDataSourcesChanged() {
+    if (!mounted || !_isHomeTabVisible) return;
     // Quotes always; live balances only when Live venues are ready.
     final controller = context.read<PortfolioScreenController>();
     controller.refreshQuotes();
@@ -109,6 +123,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
     final next = context.read<PortfolioScreenController>().allPracticeSymbols;
     if (_listEquals(next, _holdingsSymbols)) return;
     _holdingsSymbols = next;
+    if (!_isHomeTabVisible) return;
     context.read<PortfolioScreenController>().refreshQuotes();
   }
 
@@ -302,7 +317,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
               child: MasterDetailNavList(
                 tiles: [
                   for (final desc in descriptors)
-                    _PortfolioNavTile(
+                    PortfolioNavTile(
                       key: ValueKey(desc.id),
                       descriptor: desc,
                       meta: desc.isPractice
@@ -346,7 +361,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
             body: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
               children: [
-                _PracticeBody(
+                PracticePortfolioBody(
                   portfolioId: desc.id,
                   cash: state.cash,
                   holdingsValue: holdingsValue,
@@ -380,7 +395,7 @@ class _PortfolioViewState extends State<_PortfolioView> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
-              _LiveBody(
+              LivePortfolioBody(
                 exchangeId: desc.id,
                 exchangeName: desc.displayName,
                 snapshot: controller.liveByExchange[desc.id],
@@ -394,585 +409,6 @@ class _PortfolioViewState extends State<_PortfolioView> {
           ),
         );
       },
-    );
-  }
-}
-
-class _PortfolioNavTile extends StatelessWidget {
-  const _PortfolioNavTile({
-    super.key,
-    required this.descriptor,
-    required this.meta,
-    required this.selected,
-    required this.onOpen,
-    required this.canDeletePractice,
-    this.onDeleted,
-    this.onDisconnected,
-  });
-
-  final PortfolioDescriptor descriptor;
-  final String meta;
-  final bool selected;
-  final VoidCallback onOpen;
-  final bool canDeletePractice;
-  final VoidCallback? onDeleted;
-  final VoidCallback? onDisconnected;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final foreground = selected
-        ? theme.colorScheme.secondaryForeground
-        : theme.colorScheme.foreground;
-    final muted = selected
-        ? theme.colorScheme.secondaryForeground.withValues(alpha: 0.8)
-        : theme.colorScheme.mutedForeground;
-    final icon =
-        descriptor.isPractice ? LucideIcons.wallet : LucideIcons.landmark;
-    final tooltipMessage =
-        meta.isEmpty ? descriptor.displayName : '${descriptor.displayName} · $meta';
-
-    return AppTooltip(
-      message: tooltipMessage,
-      wrapDetector: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onOpen,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: selected ? theme.colorScheme.secondary : null,
-              border: Border.all(
-                color: selected
-                    ? theme.colorScheme.secondary
-                    : theme.colorScheme.border,
-              ),
-              borderRadius: theme.radius,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-              child: Row(
-                children: [
-                  Icon(icon, size: 16, color: foreground),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: AppEllipsisText(
-                                descriptor.displayName,
-                                style: theme.textTheme.large
-                                    .copyWith(color: foreground),
-                                maxLines: 2,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            if (descriptor.isPractice)
-                              const ShadBadge.secondary(
-                                child: Text('Paper'),
-                              )
-                            else
-                              const ShadBadge(
-                                child: Text('Live'),
-                              ),
-                          ],
-                        ),
-                        if (meta.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          AppEllipsisText(
-                            meta,
-                            style: theme.textTheme.muted.copyWith(
-                              color: muted,
-                              fontSize: 11,
-                            ),
-                            maxLines: 1,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  PortfolioOptionsMenu(
-                    descriptor: descriptor,
-                    canDeletePractice: canDeletePractice,
-                    onDeleted: onDeleted,
-                    onDisconnected: onDisconnected,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PracticeBody extends StatelessWidget {
-  const _PracticeBody({
-    required this.portfolioId,
-    required this.cash,
-    required this.holdingsValue,
-    required this.paperTotal,
-    required this.unrealized,
-    required this.holdings,
-    required this.quotes,
-    required this.quoteError,
-    required this.onOpenHolding,
-  });
-
-  final String portfolioId;
-  final double cash;
-  final double holdingsValue;
-  final double paperTotal;
-  final double unrealized;
-  final List<Holding> holdings;
-  final Map<String, Quote> quotes;
-  final String? quoteError;
-  final ValueChanged<String> onOpenHolding;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final priceFormat = context.select<DisplaySettings, PriceFormat>(
-      (d) => d.priceFormat,
-    );
-    final settings = context
-        .watch<PortfolioSettingsRepository>()
-        .settingsFor(portfolioId);
-    final lastPrices = <String, double>{
-      for (final e in quotes.entries) e.key: e.value.price,
-    };
-    final allocation = PortfolioAllocation.fromPractice(
-      state: PortfolioState(cash: cash, holdings: holdings),
-      lastPrices: lastPrices.isEmpty ? null : lastPrices,
-    );
-    final slices = allocation.displaySlices();
-    final hints = allocation.breachHints(settings);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SummaryWell(
-          tone: SummaryWellTone.paper,
-          eyebrow: 'Practice portfolio',
-          blurb: 'Fake money for learning — not real funds.',
-          totalLabel: 'Total value',
-          totalValue: formatDisplayMoney(
-            cash + holdingsValue,
-            priceFormat,
-          ),
-          stats: [
-            MetricStat(
-              label: 'Cash',
-              value: formatDisplayMoney(cash, priceFormat),
-            ),
-            MetricStat(
-              label: 'Holdings',
-              value: formatDisplayMoney(holdingsValue, priceFormat),
-            ),
-            MetricStat(
-              label: 'Unrealized P&L',
-              value: formatSignedMoney(unrealized),
-              valueColor: unrealized >= 0
-                  ? BrandColors.gainOf(context)
-                  : BrandColors.lossOf(context),
-            ),
-          ],
-        ),
-        if (quoteError != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            quoteError!,
-            style: theme.textTheme.small.copyWith(
-              color: theme.colorScheme.destructive,
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        AllocationPieChart(
-          slices: slices,
-          breachHints: hints,
-          onSliceTap: (slice) {
-            final symbol = slice.symbol;
-            if (symbol != null) onOpenHolding(symbol);
-          },
-        ),
-        const SizedBox(height: 16),
-        Text('Holdings', style: theme.textTheme.large),
-        const SizedBox(height: 8),
-        if (holdings.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'No holdings yet.\nAsk an agent for a Trade check, then Confirm.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.muted,
-            ),
-          )
-        else
-          for (var i = 0; i < holdings.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            _HoldingTile(
-              holding: holdings[i],
-              quote: quotes[holdings[i].symbol],
-              paperTotal: paperTotal,
-              onTap: () => onOpenHolding(holdings[i].symbol),
-            ),
-          ],
-      ],
-    );
-  }
-}
-
-class _LiveBody extends StatelessWidget {
-  const _LiveBody({
-    required this.exchangeId,
-    required this.exchangeName,
-    required this.snapshot,
-    required this.error,
-    required this.loading,
-    required this.onRetry,
-  });
-
-  final String exchangeId;
-  final String exchangeName;
-  final ExchangePortfolioSnapshot? snapshot;
-  final String? error;
-  final bool loading;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final priceFormat = context.select<DisplaySettings, PriceFormat>(
-      (d) => d.priceFormat,
-    );
-
-    if (loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 24),
-        child: Center(child: AppProgress()),
-      );
-    }
-
-    if (error != null && snapshot == null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            error!,
-            style: theme.textTheme.small.copyWith(
-              color: theme.colorScheme.destructive,
-            ),
-          ),
-          const SizedBox(height: 8),
-          ShadButton.outline(
-            size: ShadButtonSize.sm,
-            onPressed: onRetry,
-            child: const Text('Retry'),
-          ),
-        ],
-      );
-    }
-
-    final data = snapshot;
-    if (data == null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Text(
-          'No live data yet.',
-          style: theme.textTheme.muted,
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SummaryWell(
-          tone: SummaryWellTone.live,
-          eyebrow: 'Live · $exchangeName',
-          blurb:
-              'Real exchange balances from your API credentials. '
-              'Read-only in Omniscope.',
-          trailing: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              AgentLaunchButton(
-                exchangeId: exchangeId,
-                intent: AgentLaunchIntent.explainLive,
-                outline: true,
-                label: 'Balances',
-              ),
-              AgentLaunchButton(
-                exchangeId: exchangeId,
-                intent: AgentLaunchIntent.explainPortfolio,
-                outline: true,
-                label: 'Allocation',
-              ),
-            ],
-          ),
-          totalLabel: 'Total cash balance',
-          totalValue: formatDisplayMoney(data.totalValue, priceFormat),
-          stats: [
-            MetricStat(
-              label: 'Available',
-              value: formatDisplayMoney(data.availableValue, priceFormat),
-            ),
-            MetricStat(
-              label: 'Assets',
-              value: '${data.balances.length}',
-            ),
-            MetricStat(
-              label: 'Currency',
-              value: data.currency,
-            ),
-          ],
-          footer: error == null
-              ? null
-              : Text(
-                  error!,
-                  style: theme.textTheme.small.copyWith(
-                    color: theme.colorScheme.destructive,
-                  ),
-                ),
-        ),
-        const SizedBox(height: 16),
-        Builder(
-          builder: (context) {
-            final settings = context
-                .watch<PortfolioSettingsRepository>()
-                .settingsFor(exchangeId);
-            final allocation = PortfolioAllocation.fromLive(data);
-            return AllocationPieChart(
-              slices: allocation.displaySlices(),
-              breachHints: allocation.breachHints(settings),
-            );
-          },
-        ),
-        const SizedBox(height: 16),
-        Text('Balances', style: theme.textTheme.large),
-        const SizedBox(height: 8),
-        if (data.balances.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'No non-zero balances on this exchange.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.muted,
-            ),
-          )
-        else
-          for (var i = 0; i < data.balances.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            _BalanceTile(
-              exchangeId: exchangeId,
-              balance: data.balances[i],
-            ),
-          ],
-      ],
-    );
-  }
-}
-
-class _HoldingTile extends StatelessWidget {
-  const _HoldingTile({
-    required this.holding,
-    required this.quote,
-    required this.paperTotal,
-    required this.onTap,
-  });
-
-  final Holding holding;
-  final Quote? quote;
-  final double paperTotal;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final priceFormat = context.select<DisplaySettings, PriceFormat>(
-      (d) => d.priceFormat,
-    );
-    final price = quote?.price ?? holding.avgCost;
-    final value = holding.shares * price;
-    final pnl = value - holding.costBasis;
-    final pnlColor = pnl >= 0
-        ? BrandColors.gainOf(context)
-        : BrandColors.lossOf(context);
-    final weight = paperTotal > 0 ? value / paperTotal : null;
-
-    final identity = quote?.listSubtitle;
-    final holdingMeta =
-        '${formatShares(holding.shares)} shares · '
-        'avg ${formatDisplayMoney(holding.avgCost, priceFormat)}'
-        '${weight == null ? '' : ' · ${formatPercent(weight)}'}';
-
-    return TappableNavRow(
-      onTap: onTap,
-      leading: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AppEllipsisText(
-            holding.symbol,
-            maxLines: 2,
-            style: theme.textTheme.large,
-          ),
-          if (identity != null) ...[
-            const SizedBox(height: 2),
-            AppEllipsisText(
-              identity,
-              maxLines: 2,
-              style: theme.textTheme.muted,
-            ),
-          ],
-          const SizedBox(height: 2),
-          AppEllipsisText(
-            holdingMeta,
-            maxLines: 2,
-            style: theme.textTheme.small.copyWith(
-              color: theme.colorScheme.mutedForeground,
-            ),
-          ),
-        ],
-      ),
-      trailing: RowActionCluster(
-        actions: [
-          OverflowAction(
-            label: AgentLaunchIntent.tradeCheck.ctaLabel,
-            icon: LucideIcons.sparkles,
-            onTap: () {
-              AgentLaunchActions.launch(
-                context,
-                intent: AgentLaunchIntent.tradeCheck,
-                symbol: holding.symbol,
-                quantity: holding.shares,
-              );
-            },
-          ),
-        ],
-        inlineChildren: [
-          AgentLaunchButton(
-            symbol: holding.symbol,
-            intent: AgentLaunchIntent.tradeCheck,
-            iconOnly: true,
-            quantity: holding.shares,
-          ),
-          const SizedBox(width: 4),
-        ],
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            AppMoneyText(
-              formatDisplayMoney(value, priceFormat),
-              style: theme.textTheme.large,
-            ),
-            const SizedBox(height: 2),
-            AppMoneyText(
-              formatSignedMoney(pnl),
-              style: theme.textTheme.small.copyWith(color: pnlColor),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BalanceTile extends StatelessWidget {
-  const _BalanceTile({
-    required this.exchangeId,
-    required this.balance,
-  });
-
-  final String exchangeId;
-  final ExchangeBalance balance;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final priceFormat = context.select<DisplaySettings, PriceFormat>(
-      (d) => d.priceFormat,
-    );
-    return ShadCard(
-      padding: const EdgeInsets.all(16),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppEllipsisText(
-                    balance.asset,
-                    maxLines: 2,
-                    style: theme.textTheme.large,
-                  ),
-                  const SizedBox(height: 2),
-                  AppEllipsisText(
-                    '${formatShares(balance.quantity)} units',
-                    maxLines: 2,
-                    style: theme.textTheme.muted,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: RowActionCluster(
-                actions: [
-                  OverflowAction(
-                    label: AgentLaunchIntent.explainLive.ctaLabel,
-                    icon: LucideIcons.sparkles,
-                    onTap: () {
-                      AgentLaunchActions.launch(
-                        context,
-                        intent: AgentLaunchIntent.explainLive,
-                        exchangeId: exchangeId,
-                        symbol: balance.asset,
-                      );
-                    },
-                  ),
-                ],
-                inlineChildren: [
-                  AgentLaunchButton(
-                    exchangeId: exchangeId,
-                    symbol: balance.asset,
-                    intent: AgentLaunchIntent.explainLive,
-                    iconOnly: true,
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    AppMoneyText(
-                      formatDisplayMoney(balance.marketValue, priceFormat),
-                      style: theme.textTheme.large,
-                    ),
-                    if (balance.available != null) ...[
-                      const SizedBox(height: 2),
-                      AppEllipsisText(
-                        'avail ${formatShares(balance.available!)}',
-                        maxLines: 2,
-                        textAlign: TextAlign.end,
-                        style: theme.textTheme.muted,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

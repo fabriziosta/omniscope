@@ -25,6 +25,7 @@ import '../../widgets/master_detail_shell.dart';
 import '../../widgets/operation_status_pill.dart';
 import '../../widgets/portfolio_status_pill.dart';
 import '../../widgets/schedule_status_pill.dart';
+import '../../widgets/schedule_ui_clock.dart';
 import 'agent_chat_options_menu.dart';
 import 'agent_chat_screen.dart';
 import 'agent_focus_symbol_chips.dart';
@@ -57,6 +58,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
   ShellNavigationController? _shellNav;
   var _openingPendingChat = false;
   var _creatingDefaultChat = false;
+  final ScheduleUiClock _scheduleClock = ScheduleUiClock();
 
   /// Latest [MasterDetailShell] closeNav from [sidebarBuilder].
   VoidCallback? _closeNav;
@@ -70,6 +72,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
       _shellNav = shellNav;
       _shellNav!.addListener(_onShellNavChanged);
     }
+    _syncScheduleClock();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _handleAgentsTabFocus();
     });
@@ -78,12 +81,25 @@ class _AgentsScreenState extends State<AgentsScreen> {
   @override
   void dispose() {
     _shellNav?.removeListener(_onShellNavChanged);
+    _scheduleClock.dispose();
     super.dispose();
   }
 
   void _onShellNavChanged() {
+    _syncScheduleClock();
     _handleAgentsTabFocus();
     _syncViewedAgentChat();
+  }
+
+  /// One Schedule tooltip ticker while Agents is the visible shell tab.
+  void _syncScheduleClock() {
+    final onAgents = _shellNav?.tabIndex ==
+        ShellNavigationController.agentsTabIndex;
+    if (onAgents) {
+      _scheduleClock.start();
+    } else {
+      _scheduleClock.stop();
+    }
   }
 
   /// Publishes the open chat id for HomeShell reply-alert gating, and clears
@@ -386,54 +402,57 @@ class _AgentsScreenState extends State<AgentsScreen> {
       _syncViewedAgentChat(selectedChatId: viewedForSync);
     });
 
-    return ColoredBox(
-      color: theme.colorScheme.background,
-      child: SafeArea(
-        child: MasterDetailShell<String>(
-          selected: selectedId,
-          sidebarWidth: 300,
-          sidebarBuilder: (context, highlighted, {required closeNav}) {
-            _closeNav = closeNav;
-            return _buildSidebar(
-              threads: threads,
-              ready: ready,
-              highlighted: highlighted == AgentsScreen.emptySelectionId
-                  ? null
-                  : highlighted,
-              closeNav: closeNav,
-            );
-          },
-          contentBuilder: (context, chatId, {required onOpenMenu}) {
-            if (chatId == AgentsScreen.emptySelectionId ||
-                !threads.any((t) => t.chatId == chatId)) {
-              return MasterDetailContentPane(
-                title: 'Agents',
-                subtitle:
-                    'Chats use your LLM keys. Specialists run in the background.',
-                onOpenMenu: onOpenMenu,
-                body: AppEmptyView(
-                  ready
-                      ? 'No chats yet — open the menu and tap New chat.'
-                      : 'Settings → Agents → add a provider key '
-                          'and pick light/heavy models.',
+    return ChangeNotifierProvider<ScheduleUiClock>.value(
+      value: _scheduleClock,
+      child: ColoredBox(
+        color: theme.colorScheme.background,
+        child: SafeArea(
+          child: MasterDetailShell<String>(
+            selected: selectedId,
+            sidebarWidth: 300,
+            sidebarBuilder: (context, highlighted, {required closeNav}) {
+              _closeNav = closeNav;
+              return _buildSidebar(
+                threads: threads,
+                ready: ready,
+                highlighted: highlighted == AgentsScreen.emptySelectionId
+                    ? null
+                    : highlighted,
+                closeNav: closeNav,
+              );
+            },
+            contentBuilder: (context, chatId, {required onOpenMenu}) {
+              if (chatId == AgentsScreen.emptySelectionId ||
+                  !threads.any((t) => t.chatId == chatId)) {
+                return MasterDetailContentPane(
+                  title: 'Agents',
+                  subtitle:
+                      'Chats use your LLM keys. Specialists run in the background.',
+                  onOpenMenu: onOpenMenu,
+                  body: AppEmptyView(
+                    ready
+                        ? 'No chats yet — open the menu and tap New chat.'
+                        : 'Settings → Agents → add a provider key '
+                            'and pick light/heavy models.',
+                  ),
+                );
+              }
+              return KeyedSubtree(
+                key: ValueKey('$chatId-$_launchGeneration'),
+                child: AgentChatScreen(
+                  chatId: chatId,
+                  onOpenMenu: onOpenMenu,
+                  onDeleted: () => _onChatDeleted(chatId),
+                  initialSymbol: _launchSymbol,
+                  initialExchangeId: _launchExchangeId,
+                  autoRun: _launchAutoRun,
+                  initialSide: _launchSide,
+                  initialQuantity: _launchQuantity,
+                  starterRoleId: _launchStarterRoleId,
                 ),
               );
-            }
-            return KeyedSubtree(
-              key: ValueKey('$chatId-$_launchGeneration'),
-              child: AgentChatScreen(
-                chatId: chatId,
-                onOpenMenu: onOpenMenu,
-                onDeleted: () => _onChatDeleted(chatId),
-                initialSymbol: _launchSymbol,
-                initialExchangeId: _launchExchangeId,
-                autoRun: _launchAutoRun,
-                initialSide: _launchSide,
-                initialQuantity: _launchQuantity,
-                starterRoleId: _launchStarterRoleId,
-              ),
-            );
-          },
+            },
+          ),
         ),
       ),
     );

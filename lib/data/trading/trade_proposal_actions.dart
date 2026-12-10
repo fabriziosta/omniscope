@@ -12,6 +12,7 @@ import '../notifications/app_notification_repository.dart';
 import '../portfolio/portfolio_allocation.dart';
 import '../portfolio/portfolio_catalog.dart';
 import '../portfolio/portfolio_diversification_evaluator.dart';
+import '../portfolio/portfolio_labels.dart';
 import '../portfolio/portfolio_repository.dart';
 import '../portfolio/portfolio_settings_repository.dart';
 import '../settings/mandate_settings.dart';
@@ -117,12 +118,11 @@ class TradeProposalActions {
   }
 
   String portfolioDisplayName(String exchangeId) {
-    final venue = _tradeExecutor.venueForId(exchangeId);
-    if (venue != null) return venue.displayName;
-    if (PortfolioDescriptor.isPracticeId(exchangeId)) {
-      return _portfolio?.displayNameFor(exchangeId) ?? 'Practice';
-    }
-    return exchangeId;
+    return PortfolioLabels.displayName(
+      id: exchangeId,
+      executor: _tradeExecutor,
+      practiceDisplayNameFor: _portfolio?.displayNameFor,
+    );
   }
 
   /// Effective max notional from chat Mandate ∩ Agents Autopilot settings.

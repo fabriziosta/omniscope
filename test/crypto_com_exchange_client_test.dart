@@ -393,6 +393,31 @@ void main() {
       );
     });
 
+    test('getQuotes reuses bulk ticker cache across pages', () async {
+      var bulkCalls = 0;
+      final client = CryptoComExchangeClient(
+        httpClient: VenueHttpFixtures.mockClient({
+          (r) =>
+              VenueHttpFixtures.isGet(r) &&
+              VenueHttpFixtures.pathContains(r, '/public/get-tickers'):
+              (_) {
+            bulkCalls++;
+            return VenueHttpFixtures.jsonResponse(
+              'crypto_com/get-tickers.json',
+            );
+          },
+        }),
+      );
+
+      final page1 = await client.getQuotes(const ['BTC_USD']);
+      final page2 = await client.getQuotes(const ['ETH_USD']);
+      expect(page1, hasLength(1));
+      expect(page2, hasLength(1));
+      expect(page1.single.symbol, 'BTC_USD');
+      expect(page2.single.symbol, 'ETH_USD');
+      expect(bulkCalls, 1);
+    });
+
     test('getHistory maps get-candlestick fixture', () async {
       final client = CryptoComExchangeClient(
         httpClient: VenueHttpFixtures.mockClient({

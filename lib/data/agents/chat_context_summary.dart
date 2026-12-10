@@ -99,7 +99,9 @@ abstract final class ChatContextSummary {
       return '- Op: $text';
     }
     if (message.role == AgentChatRole.user) {
-      final text = _truncate(_userRequestBody(message.content));
+      final text = _truncate(
+        AgentChatMessage.stripMarketSnapshotPreamble(message.content),
+      );
       if (text.isEmpty) return null;
       return '- User: $text';
     }
@@ -112,16 +114,6 @@ abstract final class ChatContextSummary {
       return '- Agent: $text';
     }
     return null;
-  }
-
-  /// Strip Market snapshot preamble (`…\n\n---\n\n` prompt).
-  static String _userRequestBody(String raw) {
-    final marker = RegExp(r'\n---\n\n');
-    final match = marker.firstMatch(raw);
-    if (match != null) {
-      return raw.substring(match.end).trim();
-    }
-    return raw.trim();
   }
 
   static String _truncate(String text) {

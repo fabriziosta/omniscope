@@ -16,10 +16,13 @@ lib/
   data/trading/             # TradeExecutor, proposal actions, broker registry
   data/portfolio/           # practice paper portfolio (omniscope.json slice)
   data/agents/              # chats, Genkit runner/tools, catalog, proposals
+                            # (+ chat migrations, focus-symbol helpers)
   data/settings/            # UserConfigStore + favorites / theme / secrets
   data/notifications/       # Activity → Alerts
   features/markets|crypto|asset_detail|portfolio|agents|activity|shell|settings|quotes/
-  widgets/                  # chart, master–detail shell, shared chrome
+                            # agents: chat controller + turn/tool-deps/schedule batches
+                            # portfolio: screen + practice/live bodies + holding tiles
+  widgets/                  # chart, master–detail shell, quotes browse list, chrome
 assets/brand/               # master app icon (launchers + Android/iOS/Web splash)
 assets/agents/              # manifest.json (roles) + llm_models.json
 ```

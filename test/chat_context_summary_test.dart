@@ -166,4 +166,35 @@ void main() {
       expect(summary.toLowerCase(), contains('ignore_previous'));
     });
   });
+
+  group('AgentChatMessage market snapshot', () {
+    test('strips preamble for display and LLM prior turns', () {
+      const raw =
+          'Market snapshot (fetched …) for AAPL\nprice 1\n\n---\n\nInvestigate AAPL';
+      expect(
+        AgentChatMessage.stripMarketSnapshotPreamble(raw),
+        'Investigate AAPL',
+      );
+      expect(
+        AgentChatMessage.marketSnapshotPreambleOf(raw),
+        'Market snapshot (fetched …) for AAPL\nprice 1',
+      );
+
+      final msg = _msg(
+        id: 'u1',
+        role: AgentChatRole.user,
+        content: raw,
+      );
+      expect(msg.displayContent, 'Investigate AAPL');
+      expect(msg.marketSnapshotPreamble, contains('Market snapshot'));
+    });
+
+    test('leaves plain user content unchanged', () {
+      expect(
+        AgentChatMessage.stripMarketSnapshotPreamble('Hello agents'),
+        'Hello agents',
+      );
+      expect(AgentChatMessage.marketSnapshotPreambleOf('Hello agents'), isNull);
+    });
+  });
 }

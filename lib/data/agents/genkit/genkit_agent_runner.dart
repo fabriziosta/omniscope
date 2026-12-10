@@ -5,6 +5,7 @@ import 'package:genkit/genkit.dart';
 import 'package:genkit_middleware/agents.dart';
 import 'package:http/http.dart' as http;
 
+import '../../../core/lru_map.dart';
 import '../agent_role_prompts.dart';
 import '../agent_trade_guardrails.dart';
 import '../chat_models.dart';
@@ -106,7 +107,15 @@ class GenkitAgentRunner {
     : _factory = GenkitRuntimeFactory(httpClient: httpClient);
 
   final GenkitRuntimeFactory _factory;
-  final Map<String, _GenkitAgentGraph> _agentGraphs = {};
+
+  /// Cap in-memory Genkit graphs (orchestrator + specialties). Keys change often
+  /// as toolDeps / holdings / proposals change; without a cap the map grows
+  /// unbounded for the process lifetime.
+  static const int maxAgentGraphCacheEntries = 4;
+
+  final LruMap<String, _GenkitAgentGraph> _agentGraphs = LruMap(
+    maxEntries: maxAgentGraphCacheEntries,
+  );
 
   /// Max prior user/assistant messages sent to the LLM (persistence may keep more).
   static const int maxLlmHistoryMessages = 24;
@@ -313,7 +322,7 @@ class GenkitAgentRunner {
             TextPart(
               text: m.role == AgentChatRole.assistant
                   ? _llmHistoryContent(m.content)
-                  : m.content,
+                  : _llmPriorUserContent(m.content),
             ),
           ],
         ),
@@ -369,6 +378,9 @@ class GenkitAgentRunner {
       throw GenkitAgentException.fromProviderError(e);
     }
   }
+
+  /// Test hook: number of cached Genkit graphs currently retained.
+  int get debugAgentGraphCacheSize => _agentGraphs.length;
 
   static String? _sameProviderModelId({
     required LlmRuntimeSettings? runtime,
@@ -459,6 +471,13 @@ class GenkitAgentRunner {
     final stripped = AgentChatMessage.stripLinkedProposalJson(raw);
     if (stripped.isEmpty) return '(proposal card)';
     return stripped;
+  }
+
+  /// Prior user turns drop Market snapshot preambles; the latest turn keeps
+  /// its snapshot via [chat.send] of [last.content] unchanged.
+  static String _llmPriorUserContent(String raw) {
+    final stripped = AgentChatMessage.stripMarketSnapshotPreamble(raw);
+    return stripped.isEmpty ? raw.trim() : stripped;
   }
 
   /// Short stable fingerprint so the graph cache key stays small.

@@ -96,12 +96,20 @@ class CryptoComExchangeClient implements CryptoExchangeClient {
   /// How long [listSpotUsdSymbols] / [browseSymbols] reuse one instruments list.
   static const instrumentsCacheTtl = Duration(hours: 1);
 
+  /// How long a full `get-tickers` map is reused across paged [getQuotes] calls.
+  /// Matches the UI [CachingMarketDataClient] quote TTL.
+  static const bulkTickersCacheTtl = Duration(seconds: 30);
+
   final http.Client _http;
 
   ExchangeCredentials _credentials;
 
   List<String>? _cachedSpotUsdSymbols;
   DateTime? _cachedSpotUsdSymbolsAt;
+
+  Map<String, Quote>? _cachedBulkTickers;
+  DateTime? _cachedBulkTickersAt;
+  Future<Map<String, Quote>>? _inflightBulkTickers;
 
   @override
   String get venueId => exchange.id;
@@ -256,27 +264,55 @@ class CryptoComExchangeClient implements CryptoExchangeClient {
   }
 
   /// One `get-tickers` call (no instrument filter), then keep requested symbols.
+  ///
+  /// The full ticker map is cached for [bulkTickersCacheTtl] so Markets paging
+  /// does not re-download / re-parse the venue catalog on every page.
   Future<List<Quote>> _quotesFromBulkTickers(List<String> symbols) async {
-    final wanted = {for (final s in symbols) s.toUpperCase(): s};
-    final body = await _getJson('/public/get-tickers', const {});
-    final data = _resultData(body);
-    final bySymbol = <String, Quote>{};
-    for (final row in data) {
-      final raw = (row['i'] as String?)?.trim();
-      if (raw == null || raw.isEmpty) continue;
-      final key = raw.toUpperCase();
-      if (!wanted.containsKey(key)) continue;
-      try {
-        bySymbol[key] = quoteFromTicker(row, fallbackSymbol: wanted[key]);
-      } catch (_) {
-        // Skip malformed rows; per-symbol fallback may recover.
-      }
-    }
+    final bySymbol = await _bulkTickerMap();
     return [
       for (final s in symbols)
-        if (bySymbol.containsKey(s.toUpperCase()))
-          bySymbol[s.toUpperCase()]!,
+        if (bySymbol.containsKey(s.toUpperCase())) bySymbol[s.toUpperCase()]!,
     ];
+  }
+
+  Future<Map<String, Quote>> _bulkTickerMap() async {
+    final now = DateTime.now();
+    final cached = _cachedBulkTickers;
+    final cachedAt = _cachedBulkTickersAt;
+    if (cached != null &&
+        cachedAt != null &&
+        now.difference(cachedAt) < bulkTickersCacheTtl) {
+      return cached;
+    }
+
+    final inflight = _inflightBulkTickers;
+    if (inflight != null) return inflight;
+
+    final future = () async {
+      try {
+        final body = await _getJson('/public/get-tickers', const {});
+        final data = _resultData(body);
+        final bySymbol = <String, Quote>{};
+        for (final row in data) {
+          final raw = (row['i'] as String?)?.trim();
+          if (raw == null || raw.isEmpty) continue;
+          final key = raw.toUpperCase();
+          try {
+            bySymbol[key] = quoteFromTicker(row, fallbackSymbol: key);
+          } catch (_) {
+            // Skip malformed rows; per-symbol fallback may recover.
+          }
+        }
+        _cachedBulkTickers = bySymbol;
+        _cachedBulkTickersAt = DateTime.now();
+        return bySymbol;
+      } finally {
+        _inflightBulkTickers = null;
+      }
+    }();
+
+    _inflightBulkTickers = future;
+    return future;
   }
 
   @override

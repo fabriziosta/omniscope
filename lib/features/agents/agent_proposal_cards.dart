@@ -1,27 +1,15 @@
 import 'package:flutter/widgets.dart';
-import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../core/brand_colors.dart';
 import '../../core/formatting.dart';
 import '../../data/agents/invest_interest_proposal.dart';
 import '../../data/agents/trade_proposal.dart';
-import '../../data/portfolio/portfolio_catalog.dart';
-import '../../data/trading/trade_executor.dart';
+import '../../data/portfolio/portfolio_labels.dart';
 import '../../widgets/proposal_confirm_dismiss_actions.dart';
 
-String agentProposalPortfolioLabel(BuildContext context, String portfolioId) {
-  try {
-    final venues = context.read<TradeExecutor>().tradableVenues;
-    for (final v in venues) {
-      if (v.id == portfolioId) return v.displayName;
-    }
-  } catch (_) {
-    // Provider may be absent in isolated tests.
-  }
-  if (PortfolioDescriptor.isPracticeId(portfolioId)) return 'Practice';
-  return portfolioId;
-}
+String agentProposalPortfolioLabel(BuildContext context, String portfolioId) =>
+    PortfolioLabels.of(context, portfolioId);
 
 class TradeProposalCard extends StatelessWidget {
   const TradeProposalCard({
