@@ -102,6 +102,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Timer? _uiLockHeartbeat;
   var _osBridgeWired = false;
   var _launchPayloadHandled = false;
+  DateTime? _lastBackExitAt;
 
   @override
   void initState() {
@@ -342,28 +343,50 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return nav != null && nav.canPop();
   }
 
+  static const _doubleBackExitWindow = Duration(seconds: 2);
+
+  void _onRootBack(BuildContext context) {
+    final now = DateTime.now();
+    final last = _lastBackExitAt;
+    if (last != null && now.difference(last) <= _doubleBackExitWindow) {
+      _lastBackExitAt = null;
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackExitAt = now;
+    showAppToast(
+      context,
+      description: 'Press back again to exit',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final index = context.select<ShellNavigationController, int>(
       (nav) => nav.tabIndex,
     );
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return InTabBackScope(
       registry: _inTabBack,
       child: PopScope(
-        // Always intercept: navigator → in-tab master–detail → exit.
+        // Always intercept: navigator → in-tab master–detail → double-back exit.
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
           final nav = context.read<ShellNavigationController>();
           final tab = nav.tabIndex;
           if (_activeTabCanPop(tab)) {
+            _lastBackExitAt = null;
             _tabNavigatorKeys[tab].currentState?.maybePop();
             return;
           }
-          if (_inTabBack.handle(tab)) return;
-          SystemNavigator.pop();
+          if (_inTabBack.handle(tab)) {
+            _lastBackExitAt = null;
+            return;
+          }
+          _onRootBack(context);
         },
         child: ColoredBox(
           color: theme.colorScheme.background,
@@ -384,67 +407,69 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                // Center Agents FAB protrudes above the bar into content.
-                Padding(
-                  padding: const EdgeInsets.only(top: _agentsFabProtrusion),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.bottomCenter,
-                    children: [
-                      Container(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.background,
-                          border: Border(
-                            top: BorderSide(color: theme.colorScheme.border),
+                // Hide bottom chrome while the IME is open so chat composers
+                // keep space (Android phones + narrow Web).
+                if (!keyboardOpen)
+                  Padding(
+                    padding: const EdgeInsets.only(top: _agentsFabProtrusion),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.bottomCenter,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.background,
+                            border: Border(
+                              top: BorderSide(color: theme.colorScheme.border),
+                            ),
                           ),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
-                        child: Row(
-                          children: [
-                            for (var i = 0; i < _sideTabs.length; i++) ...[
-                              if (i == 2)
-                                const SizedBox(width: _agentsFabSlotWidth)
-                              else if (i > 0)
-                                const SizedBox(width: 4),
-                              Expanded(
-                                child: _sideTabs[i].$1 ==
-                                        ShellNavigationController
-                                            .activityTabIndex
-                                    ? _ActivityNavTab(
-                                        label: _sideTabs[i].$2,
-                                        tooltip: _sideTabs[i].$3,
-                                        icon: _sideTabs[i].$4,
-                                        selected: index == _sideTabs[i].$1,
-                                        onPressed: () =>
-                                            _onTabPressed(_sideTabs[i].$1),
-                                      )
-                                    : _NavTab(
-                                        label: _sideTabs[i].$2,
-                                        tooltip: _sideTabs[i].$3,
-                                        icon: _sideTabs[i].$4,
-                                        selected: index == _sideTabs[i].$1,
-                                        onPressed: () =>
-                                            _onTabPressed(_sideTabs[i].$1),
-                                      ),
-                              ),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < _sideTabs.length; i++) ...[
+                                if (i == 2)
+                                  const SizedBox(width: _agentsFabSlotWidth)
+                                else if (i > 0)
+                                  const SizedBox(width: 4),
+                                Expanded(
+                                  child: _sideTabs[i].$1 ==
+                                          ShellNavigationController
+                                              .activityTabIndex
+                                      ? _ActivityNavTab(
+                                          label: _sideTabs[i].$2,
+                                          tooltip: _sideTabs[i].$3,
+                                          icon: _sideTabs[i].$4,
+                                          selected: index == _sideTabs[i].$1,
+                                          onPressed: () =>
+                                              _onTabPressed(_sideTabs[i].$1),
+                                        )
+                                      : _NavTab(
+                                          label: _sideTabs[i].$2,
+                                          tooltip: _sideTabs[i].$3,
+                                          icon: _sideTabs[i].$4,
+                                          selected: index == _sideTabs[i].$1,
+                                          onPressed: () =>
+                                              _onTabPressed(_sideTabs[i].$1),
+                                        ),
+                                ),
+                              ],
                             ],
-                          ],
-                        ),
-                      ),
-                      Positioned(
-                        top: -_agentsFabProtrusion,
-                        child: _AgentsNavFabWithBadge(
-                          size: _agentsFabSize,
-                          selected: index ==
-                              ShellNavigationController.agentsTabIndex,
-                          onPressed: () => _onTabPressed(
-                            ShellNavigationController.agentsTabIndex,
                           ),
                         ),
-                      ),
-                    ],
+                        Positioned(
+                          top: -_agentsFabProtrusion,
+                          child: _AgentsNavFabWithBadge(
+                            size: _agentsFabSize,
+                            selected: index ==
+                                ShellNavigationController.agentsTabIndex,
+                            onPressed: () => _onTabPressed(
+                              ShellNavigationController.agentsTabIndex,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
             ),
           ),

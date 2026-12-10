@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'app_dialog.dart';
+import 'app_haptics.dart';
 
 /// Shows a Cancel / destructive-confirm alert. Returns true when confirmed.
 Future<bool> confirmDestructiveAction(
@@ -28,5 +29,8 @@ Future<bool> confirmDestructiveAction(
       ],
     ),
   );
+  if (ok == true) {
+    await AppHaptics.medium();
+  }
   return ok == true;
 }

@@ -65,7 +65,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: platform-tools
+          packages: 'platform-tools platforms;android-37.0'
 
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses || true

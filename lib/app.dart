@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -47,7 +48,24 @@ class OmniscopeApp extends StatelessWidget {
           alignment: Alignment.topCenter,
         ),
       ),
-      builder: (context, child) => AppErrorGate(child: child),
+      builder: (context, child) {
+        final scheme = ShadTheme.of(context).colorScheme;
+        final dark = ShadTheme.of(context).brightness == Brightness.dark;
+        final overlay = SystemUiOverlayStyle(
+          statusBarColor: scheme.background,
+          statusBarIconBrightness:
+              dark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: scheme.background,
+          systemNavigationBarIconBrightness:
+              dark ? Brightness.light : Brightness.dark,
+          systemNavigationBarDividerColor: scheme.border,
+        );
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlay,
+          child: AppErrorGate(child: child),
+        );
+      },
       home: const HomeShell(),
     );
   }

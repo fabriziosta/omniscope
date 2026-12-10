@@ -96,8 +96,9 @@ class _ChatScheduleDialogState extends State<_ChatScheduleDialog> {
     final theme = ShadTheme.of(context);
     final op = widget.thread.operation;
     final androidBg = AndroidBackgroundSchedule.isSupported
-        ? ' On Android, due Runs can continue in the background (with system '
-            'notifications for agent activity).'
+        ? ' On Android, due Runs can continue in the background (system tray '
+            'alerts for agent activity). OEM battery savers may delay WorkManager '
+            '— allow unrestricted battery for Omniscope if ticks stall.'
         : ' Runs while Omniscope stays open on this device.';
     final description = _schedulable
         ? 'Periodically replay this chat’s ${op.shortLabel} operation'

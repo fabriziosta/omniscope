@@ -127,6 +127,10 @@ class OsNotificationBridge {
     return granted ?? false;
   }
 
+  /// Opens the OS app notification settings screen (Android only).
+  Future<bool> openSystemNotificationSettings() =>
+      openAndroidNotificationSettings();
+
   Future<void> mirror(AppNotification notification) async {
     if (!isAndroid || notification.isSticky) return;
     final suppress = suppressForChatId?.call()?.trim();

@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../data/notifications/app_notification_repository.dart';
 import '../../data/notifications/notification_preferences.dart';
+import '../../data/notifications/os_notification_bridge.dart';
+import '../../widgets/app_toast.dart';
 import 'settings_option_tiles.dart';
 
 /// Settings → Agents: which Activity / Android alerts to receive.
@@ -12,6 +16,47 @@ class NotificationsSectionBody extends StatelessWidget {
 
   /// Optional scroll anchors keyed by subsection id.
   final Map<String, GlobalKey>? subsectionKeys;
+
+  Future<void> _onAndroidSystemChanged(
+    BuildContext context,
+    AppNotificationRepository repo,
+    NotificationPreferences prefs,
+    bool value,
+  ) async {
+    await repo.updatePrefs(prefs.copyWith(androidSystemEnabled: value));
+    if (!value || !context.mounted) return;
+    if (!OsNotificationBridge.instance.isAndroid) return;
+
+    final granted =
+        await OsNotificationBridge.instance.requestPermissionIfNeeded();
+    if (!context.mounted) return;
+    if (granted) {
+      showAppToast(
+        context,
+        description: 'Android tray notifications are allowed.',
+      );
+      return;
+    }
+    final toaster = ShadToaster.maybeOf(context);
+    toaster?.show(
+      ShadToast(
+        title: const Text('Notifications blocked'),
+        description: const Text(
+          'Allow notifications in system settings so the tray can mirror '
+          'alerts.',
+        ),
+        action: ShadButton.outline(
+          size: ShadButtonSize.sm,
+          onPressed: () {
+            unawaited(
+              OsNotificationBridge.instance.openSystemNotificationSettings(),
+            );
+          },
+          child: const Text('Open settings'),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +84,14 @@ class NotificationsSectionBody extends StatelessWidget {
           title: 'Android system notifications',
           subtitle:
               'Mirror allowed alerts to the Android tray. Has no effect on '
-              'Linux, Windows, macOS, iOS, or Web (preference still saves).',
+              'Linux, Windows, macOS, iOS, or Web (preference still saves). '
+              'Turning on asks for notification permission on Android.',
           enabled: prefs.androidSystemEnabled,
-          onChanged: (value) => setPrefs(
-            prefs.copyWith(androidSystemEnabled: value),
+          onChanged: (value) => _onAndroidSystemChanged(
+            context,
+            repo,
+            prefs,
+            value,
           ),
         ),
         const SizedBox(height: settingsOptionGap),

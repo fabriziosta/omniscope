@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -15,6 +14,8 @@ import '../../data/notifications/os_notification_bridge.dart';
 import '../../data/settings/favorites_repository.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_dialog.dart';
+import '../../widgets/app_haptics.dart';
+import '../../widgets/app_share.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/overflow_actions_menu.dart';
 import 'chat_activity_overview.dart';
@@ -35,12 +36,21 @@ class AgentChatOptions {
   ) async {
     final text = thread.plainTextExchange.trim();
     if (text.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: text));
+    final result = await AppShare.shareText(
+      text,
+      subject: thread.title.trim().isEmpty ? 'Omniscope chat' : thread.title,
+    );
     if (!context.mounted) return;
+    if (result == AppShareResult.dismissed ||
+        result == AppShareResult.empty) {
+      return;
+    }
     showAppToast(
       context,
-      title: 'Copied',
-      description: 'Full chat copied to clipboard.',
+      title: result == AppShareResult.copied ? 'Copied' : 'Shared',
+      description: result == AppShareResult.copied
+          ? 'Full chat copied to clipboard.'
+          : 'Full chat shared.',
     );
   }
 
@@ -65,6 +75,7 @@ class AgentChatOptions {
       }
     }
     await chats.setAutopilotEnabled(thread.chatId, enabled: next);
+    await AppHaptics.medium();
     if (next) {
       await OsNotificationBridge.instance.requestPermissionIfNeeded();
     }
@@ -230,7 +241,7 @@ class AgentChatOptionsMenu extends StatelessWidget {
       actions: [
         if (thread.messages.isNotEmpty)
           OverflowAction(
-            label: 'Copy chat',
+            label: 'Share chat',
             icon: LucideIcons.copy,
             onTap: () {
               AgentChatOptions.copyChat(context, thread);

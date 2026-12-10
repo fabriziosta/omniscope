@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -20,6 +19,7 @@ import '../../data/settings/user_config_reload.dart';
 import '../../data/settings/user_config_store.dart';
 import '../../data/venues/venue_catalog.dart';
 import '../../widgets/app_dialog.dart';
+import '../../widgets/app_share.dart';
 import '../../widgets/app_toast.dart';
 import 'settings_option_tiles.dart';
 
@@ -121,13 +121,20 @@ class _DataPrivacySectionBodyState extends State<DataPrivacySectionBody> {
 
   Future<void> _export() async {
     final json = context.read<UserConfigStore>().exportJson();
-    await Clipboard.setData(ClipboardData(text: json));
+    final result = await AppShare.shareText(
+      json,
+      subject: 'Omniscope config',
+    );
     if (!mounted) return;
+    if (result == AppShareResult.dismissed ||
+        result == AppShareResult.empty) {
+      return;
+    }
     showAppToast(
       context,
-      title: 'Copied to clipboard',
+      title: result == AppShareResult.copied ? 'Copied to clipboard' : 'Shared',
       description:
-          'Config JSON (includes API keys). Paste it somewhere safe.',
+          'Config JSON (includes API keys). Keep it somewhere safe.',
     );
   }
 
@@ -258,7 +265,7 @@ class _DataPrivacySectionBodyState extends State<DataPrivacySectionBody> {
           children: [
             ShadButton.outline(
               onPressed: _export,
-              child: const Text('Export (copy JSON)'),
+              child: const Text('Export / share JSON'),
             ),
             ShadButton.outline(
               onPressed: _import,

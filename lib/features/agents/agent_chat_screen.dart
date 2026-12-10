@@ -32,6 +32,7 @@ import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/trading/trade_executor.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/app_empty_view.dart';
+import '../../widgets/app_haptics.dart';
 import '../../widgets/app_progress.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/app_tooltip.dart';
@@ -519,6 +520,8 @@ class _AgentChatViewState extends State<_AgentChatView> {
     if (err != null) {
       showAppToast(context, description: err, destructive: true);
     } else {
+      await AppHaptics.medium();
+      if (!mounted) return;
       showAppToast(
         context,
         description: 'Submitted to $label for ${proposal.symbol}',

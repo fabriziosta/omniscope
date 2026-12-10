@@ -12,6 +12,8 @@ import '../../data/agents/agents_repository.dart';
 import '../../data/agents/invest_interest_proposal_repository.dart';
 import '../../data/agents/trade_proposal_repository.dart';
 import '../../data/notifications/app_notification_repository.dart';
+import '../../data/runtime/platform_android_stub.dart'
+    if (dart.library.io) '../../data/runtime/platform_android_io.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
 import 'notifications_section.dart';
@@ -66,7 +68,10 @@ class AgentsAdvancedSectionBody extends StatelessWidget {
               'on its focus symbols (or Markets → Invest interest when focus '
               'is empty; tutoring can refresh Markets with no focus). Cap '
               '${AgentChatRepository.maxScheduleEnabledChats} chats. '
-              'Autopilot + Schedule locks that chat’s composer (hands-off).',
+              'Autopilot + Schedule locks that chat’s composer (hands-off).'
+              '${isAndroidOs ? ' On Android, WorkManager can continue due '
+                  'ticks in the background — if Runs stall, allow '
+                  'unrestricted battery for Omniscope in system settings.' : ''}',
         ),
         const SizedBox(height: 8),
         Text(

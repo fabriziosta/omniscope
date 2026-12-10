@@ -11,14 +11,14 @@ import 'in_tab_back.dart';
 /// Master–detail layout for shell tabs (Home, Markets, Agents, Activity,
 /// Settings).
 ///
-/// Content is always shown. Switching to this shell's bottom tab opens the
-/// left nav automatically; the burger toggles it. System back closes the nav
-/// when open.
+/// Content is always shown. On wide layouts, switching to this shell's bottom
+/// tab opens the left nav; on narrow phones the burger opens it. System back
+/// closes the nav when open.
 ///
 /// - **Wide** (`>= [wideBreakpointDefault]`): animated side panel **pushes**
 ///   content (no scrim). Destination taps leave the nav open.
-/// - **Narrow**: overlay drawer with dimmed barrier. Tap barrier or pick a
-///   destination to close.
+/// - **Narrow**: overlay drawer (max ~80% width) with dimmed barrier. Tap
+///   barrier or pick a destination to close.
 ///
 /// Only one content body should be mounted at a time — callers typically key
 /// the content widget on [selected].
@@ -105,9 +105,9 @@ class _MasterDetailShellState<T> extends State<MasterDetailShell<T>>
 
   void _onShellNavChanged() => _syncNavForActiveTab();
 
-  /// Open the drawer when this shell's bottom tab becomes the selected one
-  /// (including the first time Markets is shown on launch).
+  /// On wide layouts, open the nav when this shell's bottom tab becomes active.
   ///
+  /// Narrow phones keep the overlay closed until the burger (content first).
   /// Skip auto-open when an Agents deep-link is pending so Investigate / Trade
   /// check land on the chat with the sidebar closed.
   void _syncNavForActiveTab() {
@@ -123,7 +123,9 @@ class _MasterDetailShellState<T> extends State<MasterDetailShell<T>>
         // Defer so the first frame can mount content before the slide starts.
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
-          _openNav();
+          final wide = MediaQuery.sizeOf(context).width >=
+              MasterDetailShell.wideBreakpointDefault;
+          if (wide) _openNav();
         });
       }
     }
@@ -199,10 +201,11 @@ class _MasterDetailShellState<T> extends State<MasterDetailShell<T>>
           builder: (context, constraints) {
             final wide = constraints.maxWidth >=
                 MasterDetailShell.wideBreakpointDefault;
-            final panelWidth = widget.sidebarWidth.clamp(
-              0.0,
-              (constraints.maxWidth - 48).clamp(0.0, widget.sidebarWidth),
-            );
+            // Narrow phones: cap overlay ~80% so content stays visible.
+            final maxPanel = wide
+                ? (constraints.maxWidth - 48).clamp(0.0, double.infinity)
+                : constraints.maxWidth * 0.8;
+            final panelWidth = widget.sidebarWidth.clamp(0.0, maxPanel);
 
             final content = widget.contentBuilder(
               context,
