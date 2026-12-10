@@ -2,12 +2,15 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../data/crypto/crypto_exchange_client.dart';
 import '../../data/crypto/crypto_exchange_registry.dart';
 import '../../data/market/equity_data_source.dart';
 import '../../data/settings/data_source_settings.dart';
 import '../../data/settings/env_secrets_repository.dart';
+import '../../data/trading/broker_exchange_client.dart';
 import '../../data/trading/broker_exchange_registry.dart';
 import '../../data/venues/data_source_operations.dart';
+import '../../data/venues/live_venue_capabilities.dart';
 import '../../data/venues/venue_catalog.dart';
 import '../../data/venues/venue_credential_schema.dart';
 import '../../data/venues/venue_kind.dart';
@@ -17,7 +20,8 @@ import 'venue_credentials_editor.dart';
 class DataSourcesSectionBody extends StatelessWidget {
   const DataSourcesSectionBody({super.key, this.subsectionKeys});
 
-  /// Optional scroll anchors keyed by subsection id.
+  /// Optional scroll anchors keyed by subsection id (unused when Data sources
+  /// has no sidebar subsections).
   final Map<String, GlobalKey>? subsectionKeys;
 
   @override
@@ -28,167 +32,160 @@ class DataSourcesSectionBody extends StatelessWidget {
     final cryptoRegistry = context.watch<CryptoExchangeRegistry>();
     final brokerRegistry = context.watch<BrokerExchangeRegistry>();
     final venueCatalog = context.watch<VenueCatalog>();
+    final secrets = context.watch<EnvSecretsRepository>();
+
+    final children = <Widget>[
+      Text(
+        'Turn a source on for Markets and Portfolio, then Configure API '
+        'keys when a venue supports Live balances or trading. '
+        'Practice books always support market buy/sell for agents.',
+        style: theme.textTheme.muted,
+      ),
+      const SizedBox(height: 12),
+    ];
+
+    var wroteAny = false;
+
+    void addGap() {
+      if (wroteAny) {
+        children.add(const SizedBox(height: settingsOptionGap));
+      }
+      wroteAny = true;
+    }
+
+    for (final entry in equityRegistry.all) {
+      addGap();
+      final source = entry.source;
+      final enabled = settings.isMarketEnabled(source.id);
+      final ops = DataSourceOperationsCatalog.forMarketProvider(
+        source: source,
+        enabled: enabled,
+      ).operations;
+      children.add(
+        SettingsDataSourceToggleTile(
+          title: source.displayName,
+          subtitle: source.description.isEmpty
+              ? 'Equities market data'
+              : source.description,
+          enabled: enabled,
+          operations: ops,
+          onChanged: (value) => settings.setMarketEnabled(source.id, value),
+        ),
+      );
+    }
+
+    for (final client in cryptoRegistry.exchanges) {
+      addGap();
+      children.add(
+        _LiveVenueDataSourceRow(
+          displayName: client.displayName,
+          kind: VenueKind.crypto,
+          client: client,
+          enabled: settings.isCryptoEnabled(client.venueId),
+          roleSubtitle: _cryptoRoleSubtitle(client),
+          schema: venueCatalog.schemaFor(client.venueId),
+          secrets: secrets,
+          onEnabledChanged: (value) =>
+              settings.setCryptoEnabled(client.venueId, value),
+        ),
+      );
+    }
+
+    for (final client in brokerRegistry.brokers) {
+      addGap();
+      children.add(
+        _LiveVenueDataSourceRow(
+          displayName: client.displayName,
+          kind: VenueKind.broker,
+          client: client,
+          enabled: settings.isBrokerEnabled(client.venueId),
+          roleSubtitle: _brokerRoleSubtitle(client),
+          schema: venueCatalog.schemaFor(client.venueId),
+          secrets: secrets,
+          onEnabledChanged: (value) =>
+              settings.setBrokerEnabled(client.venueId, value),
+        ),
+      );
+    }
+
+    if (!wroteAny) {
+      return Text(
+        'No data sources registered.',
+        style: theme.textTheme.muted,
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SettingsSubsectionLabel(
-          'Market providers',
-          key: subsectionKeys?['marketProviders'],
-          description:
-              'Choose which sources fetch indices, ETFs, and stocks. '
-              'Operations chips show what each source can do in-app.',
-        ),
-        const SizedBox(height: 8),
-        if (equityRegistry.all.isEmpty)
-          Text('No market providers registered.', style: theme.textTheme.muted)
-        else
-          for (var i = 0; i < equityRegistry.all.length; i++) ...[
-            if (i > 0) const SizedBox(height: settingsOptionGap),
-            Builder(
-              builder: (context) {
-                final source = equityRegistry.all[i].source;
-                final enabled = settings.isMarketEnabled(source.id);
-                final ops = DataSourceOperationsCatalog.forMarketProvider(
-                  source: source,
-                  enabled: enabled,
-                ).operations;
-                return SettingsDataSourceToggleTile(
-                  title: source.displayName,
-                  subtitle: source.description.isEmpty
-                      ? 'Equities market data'
-                      : source.description,
-                  enabled: enabled,
-                  operations: ops,
-                  onChanged: (value) =>
-                      settings.setMarketEnabled(source.id, value),
-                );
-              },
-            ),
-          ],
-        const SizedBox(height: settingsSectionGap),
-        SettingsSubsectionLabel(
-          'Crypto venues',
-          key: subsectionKeys?['cryptoVenues'],
-          description:
-              'Choose which exchanges appear under Markets and supply live '
-              'quotes. Credentials below unlock Live balances and trading. '
-              'Practice books always support market buy/sell for agents.',
-        ),
-        const SizedBox(height: 8),
-        if (cryptoRegistry.exchanges.isEmpty)
-          Text(
-            'No crypto exchanges registered.',
-            style: theme.textTheme.muted,
-          )
-        else
-          for (var i = 0; i < cryptoRegistry.exchanges.length; i++) ...[
-            if (i > 0) const SizedBox(height: settingsOptionGap),
-            Builder(
-              builder: (context) {
-                final client = cryptoRegistry.exchanges[i];
-                final enabled = settings.isCryptoEnabled(client.venueId);
-                final ops = DataSourceOperationsCatalog.forLiveVenue(
-                  client: client,
-                  venueKind: VenueKind.crypto,
-                  enabled: enabled,
-                ).operations;
-                return SettingsDataSourceToggleTile(
-                  title: client.displayName,
-                  subtitle:
-                      '${client.exchange.defaultSymbols.length} default pairs',
-                  enabled: enabled,
-                  operations: ops,
-                  onChanged: (value) =>
-                      settings.setCryptoEnabled(client.venueId, value),
-                );
-              },
-            ),
-          ],
-        const SizedBox(height: settingsSectionGap),
-        SettingsSubsectionLabel(
-          'Brokers',
-          key: subsectionKeys?['brokers'],
-          description:
-              'Equity brokers for Live portfolio balances and agent Confirm / '
-              'Autopilot. Quotes still come from market providers above. '
-              'Practice books always support market buy/sell for agents.',
-        ),
-        const SizedBox(height: 8),
-        if (brokerRegistry.brokers.isEmpty)
-          Text(
-            'No brokers registered.',
-            style: theme.textTheme.muted,
-          )
-        else
-          for (var i = 0; i < brokerRegistry.brokers.length; i++) ...[
-            if (i > 0) const SizedBox(height: settingsOptionGap),
-            Builder(
-              builder: (context) {
-                final client = brokerRegistry.brokers[i];
-                final enabled = settings.isBrokerEnabled(client.venueId);
-                final ops = DataSourceOperationsCatalog.forLiveVenue(
-                  client: client,
-                  venueKind: VenueKind.broker,
-                  enabled: enabled,
-                ).operations;
-                return SettingsDataSourceToggleTile(
-                  title: client.displayName,
-                  subtitle: client.broker.description.isEmpty
-                      ? 'Stocks and ETFs'
-                      : client.broker.description,
-                  enabled: enabled,
-                  operations: ops,
-                  onChanged: (value) =>
-                      settings.setBrokerEnabled(client.venueId, value),
-                );
-              },
-            ),
-          ],
-        const SizedBox(height: settingsSectionGap),
-        SettingsSubsectionLabel(
-          'Credentials',
-          key: subsectionKeys?['credentials'],
-          description:
-              'Optional. Key + secret unlock Live balances on Portfolio and '
-              'live order placement for agent Confirm / Autopilot. '
-              'Saved in your omniscope.json config on this device.',
-        ),
-        const SizedBox(height: 8),
-        for (var i = 0; i < venueCatalog.credentialSchemas.length; i++) ...[
-          if (i > 0) const SizedBox(height: settingsOptionGap),
-          _VenueCredentialsCard(schema: venueCatalog.credentialSchemas[i]),
-        ],
-      ],
+      children: children,
     );
   }
 }
 
-class _VenueCredentialsCard extends StatelessWidget {
-  const _VenueCredentialsCard({required this.schema});
+String _cryptoRoleSubtitle(CryptoExchangeClient client) {
+  final pairs = client.exchange.defaultSymbols.length;
+  return pairs > 0 ? 'Crypto · $pairs default pairs' : 'Crypto venue';
+}
 
-  final VenueCredentialSchema schema;
+String _brokerRoleSubtitle(BrokerExchangeClient client) {
+  final description = client.broker.description.trim();
+  return description.isEmpty
+      ? 'Broker · stocks and ETFs'
+      : 'Broker · $description';
+}
+
+class _LiveVenueDataSourceRow extends StatelessWidget {
+  const _LiveVenueDataSourceRow({
+    required this.displayName,
+    required this.kind,
+    required this.client,
+    required this.enabled,
+    required this.roleSubtitle,
+    required this.schema,
+    required this.secrets,
+    required this.onEnabledChanged,
+  });
+
+  final String displayName;
+  final VenueKind kind;
+  final LiveVenueCapabilities client;
+  final bool enabled;
+  final String roleSubtitle;
+  final VenueCredentialSchema? schema;
+  final EnvSecretsRepository secrets;
+  final ValueChanged<bool> onEnabledChanged;
 
   @override
   Widget build(BuildContext context) {
-    final secrets = context.watch<EnvSecretsRepository>();
-    final creds = secrets.exchangeCredentialsFor(schema.venueId);
+    final ops = DataSourceOperationsCatalog.forLiveVenue(
+      client: client,
+      venueKind: kind,
+      enabled: enabled,
+    ).operations;
 
-    return SettingsConnectionCard(
-      title: schema.displayName,
-      subtitle: schema.subtitleFor(creds),
-      icon: LucideIcons.keyRound,
-      trailing: ShadButton.outline(
-        size: ShadButtonSize.sm,
-        onPressed: () => showVenueCredentialsEditor(context, schema: schema),
-        child: Text(
-          creds.isConfigured ||
-                  creds.hasApiSecret ||
-                  creds.tradingMode != null
-              ? 'Edit'
-              : 'Configure',
-        ),
-      ),
+    final schema = this.schema;
+    String subtitle = roleSubtitle;
+    String? configureLabel;
+    VoidCallback? onConfigure;
+    if (schema != null) {
+      final creds = secrets.exchangeCredentialsFor(schema.venueId);
+      subtitle = '$roleSubtitle · ${schema.subtitleFor(creds)}';
+      configureLabel = creds.isConfigured ||
+              creds.hasApiSecret ||
+              creds.tradingMode != null
+          ? 'Edit'
+          : 'Configure';
+      onConfigure = () => showVenueCredentialsEditor(context, schema: schema);
+    }
+
+    return SettingsDataSourceToggleTile(
+      title: displayName,
+      subtitle: subtitle,
+      enabled: enabled,
+      operations: ops,
+      configureLabel: configureLabel,
+      onConfigure: onConfigure,
+      onChanged: onEnabledChanged,
     );
   }
 }

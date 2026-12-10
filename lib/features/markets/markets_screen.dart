@@ -137,6 +137,31 @@ class _MarketsScreenState extends State<MarketsScreen> {
     };
   }
 
+  bool _isPersonalList(MarketsDestination item) {
+    return switch (item) {
+      MarketsFavoritesDestination() || MarketsInvestInterestDestination() =>
+        true,
+      _ => false,
+    };
+  }
+
+  Widget _navTile(
+    MarketsDestination item, {
+    required MarketsDestination highlighted,
+    required VoidCallback closeNav,
+  }) {
+    return MasterDetailNavTile(
+      title: item.title,
+      meta: _metaFor(item),
+      icon: item.icon,
+      selected: highlighted.id == item.id,
+      onTap: () {
+        _select(item);
+        closeNav();
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dataSources = context.watch<DataSourceSettings>();
@@ -169,18 +194,32 @@ class _MarketsScreenState extends State<MarketsScreen> {
         : MasterDetailShell<MarketsDestination>(
             selected: selected,
             sidebarBuilder: (context, highlighted, {required closeNav}) {
+              final personal = [
+                for (final item in destinations)
+                  if (_isPersonalList(item)) item,
+              ];
+              final catalog = [
+                for (final item in destinations)
+                  if (!_isPersonalList(item)) item,
+              ];
               return MasterDetailNavList(
                 tiles: [
-                  for (final item in destinations)
-                    MasterDetailNavTile(
-                      title: item.title,
-                      meta: _metaFor(item),
-                      icon: item.icon,
-                      selected: highlighted.id == item.id,
-                      onTap: () {
-                        _select(item);
-                        closeNav();
-                      },
+                  for (final item in personal)
+                    _navTile(
+                      item,
+                      highlighted: highlighted,
+                      closeNav: closeNav,
+                    ),
+                  if (personal.isNotEmpty && catalog.isNotEmpty)
+                    const ShadSeparator.horizontal(
+                      key: ValueKey('markets-nav-separator'),
+                      margin: EdgeInsets.fromLTRB(4, 10, 4, 10),
+                    ),
+                  for (final item in catalog)
+                    _navTile(
+                      item,
+                      highlighted: highlighted,
+                      closeNav: closeNav,
                     ),
                 ],
               );

@@ -34,7 +34,7 @@ make run                 # DEVICE=linux by default
 ```
 
 Add LLM / exchange keys in the app under **Settings → Agents** and
-**Settings → Data sources → Credentials** (saved in `omniscope.json`).
+**Settings → Data sources** (Configure on each venue row; saved in `omniscope.json`).
 **Never commit API keys or a filled config file.**
 
 ## Development norms

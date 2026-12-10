@@ -110,13 +110,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _onHeaderTap(SettingsNavSection section) {
     final wasSelected = _selected == section;
     final wasExpanded = _expanded.contains(section);
+    final hasSubsections = section.subsections.isNotEmpty;
     setState(() {
       _selected = section;
       _focusedSubsectionId = null;
-      if (wasSelected && wasExpanded) {
-        _expanded.remove(section);
+      // Sections without subsections are a single destination — select only.
+      if (hasSubsections) {
+        if (wasSelected && wasExpanded) {
+          _expanded.remove(section);
+        } else {
+          _expanded.add(section);
+        }
       } else {
-        _expanded.add(section);
+        _expanded.remove(section);
       }
     });
     if (_contentScroll.hasClients) {

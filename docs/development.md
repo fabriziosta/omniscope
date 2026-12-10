@@ -64,7 +64,7 @@ make check               # analyze + test + linux release (same as pre-push / CI
 
 Underlying Flutter commands still work: `flutter pub get`, `flutter run -d linux`, `flutter analyze`, `flutter test`.
 
-Add LLM keys in **Settings → Agents** and exchange keys under **Settings → Data sources → Credentials** (stored in `omniscope.json`). **Never commit API keys or a filled config file.** For `make venue-canary` portfolio probes, export `OMNISCOPE_*` in the process environment or rely on keys already saved in the local config.
+Add LLM keys in **Settings → Agents** and exchange keys under **Settings → Data sources** (Configure on each venue row; stored in `omniscope.json`). **Never commit API keys or a filled config file.** For `make venue-canary` portfolio probes, export `OMNISCOPE_*` in the process environment or rely on keys already saved in the local config.
 
 ## Pre-commit / pre-push hooks
 

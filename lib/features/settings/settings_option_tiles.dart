@@ -332,6 +332,8 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
     required this.enabled,
     required this.onChanged,
     this.operations = const [],
+    this.configureLabel,
+    this.onConfigure,
   });
 
   final String title;
@@ -342,9 +344,18 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
   /// Compact operations chips (available vs locked) under the subtitle.
   final List<DataSourceOperationEntry> operations;
 
+  /// Optional Configure / Edit button for venues with API credentials.
+  final String? configureLabel;
+  final VoidCallback? onConfigure;
+
+  static const double _configureStackBreakpoint = 480;
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
+    final hasConfigure = onConfigure != null &&
+        configureLabel != null &&
+        configureLabel!.trim().isNotEmpty;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
@@ -355,42 +366,79 @@ class SettingsDataSourceToggleTile extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.p.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stackConfigure =
+                  hasConfigure && constraints.maxWidth < _configureStackBreakpoint;
+              final configureButton = hasConfigure
+                  ? ShadButton.outline(
+                      size: ShadButtonSize.sm,
+                      onPressed: onConfigure,
+                      child: Text(configureLabel!.trim()),
+                    )
+                  : null;
+              final header = Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.p.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 1),
+                          Text(
+                            subtitle,
+                            style: theme.textTheme.small.copyWith(
+                              color: theme.colorScheme.mutedForeground,
+                            ),
+                          ),
+                        ],
+                        if (operations.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          SettingsDataSourceOperationsWrap(
+                            operations: operations,
+                          ),
+                        ],
+                      ],
                     ),
-                    if (subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 1),
-                      Text(subtitle, style: theme.textTheme.small.copyWith(
-                        color: theme.colorScheme.mutedForeground,
-                      )),
-                    ],
-                    if (operations.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      SettingsDataSourceOperationsWrap(operations: operations),
-                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  if (!stackConfigure && configureButton != null) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: configureButton,
+                    ),
+                    const SizedBox(width: 8),
                   ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: ShadSwitch(
-                  value: enabled,
-                  onChanged: onChanged,
-                ),
-              ),
-            ],
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: ShadSwitch(
+                      value: enabled,
+                      onChanged: onChanged,
+                    ),
+                  ),
+                ],
+              );
+              if (!stackConfigure) return header;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: configureButton!,
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),

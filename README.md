@@ -35,7 +35,7 @@ Setup and toolchains: [`docs/development.md`](docs/development.md).
 
 ## Market data
 
-Equities / indices: **Yahoo Finance** (keyless, unofficial). Crypto quotes: **Crypto.com Exchange**. Brokers such as **Alpaca** power Live portfolio and agent orders, not Markets quotes. Optional credentials live under **Settings → Data sources → Credentials** (stored in `omniscope.json`).
+Equities / indices: **Yahoo Finance** (keyless, unofficial). Crypto quotes: **Crypto.com Exchange**. Brokers such as **Alpaca** power Live portfolio and agent orders, not Markets quotes. Optional credentials live on each venue row under **Settings → Data sources** (stored in `omniscope.json`).
 
 **Settings → Data sources** lists in-app **operations** per provider or venue (quotes, live balances, market buy/sell, Schedule buy/sell recheck). Agents read the same catalog via `getDataSourceOperations`. Investing Schedule can **defer** a buy/sell (`defer_to_schedule`) and re-check the thesis on the next tick before Confirm / Autopilot fill. Practice books always support market buy/sell.
 

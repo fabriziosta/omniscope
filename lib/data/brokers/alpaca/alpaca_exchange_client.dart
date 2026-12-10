@@ -18,7 +18,7 @@ import 'alpaca_dto.dart';
 ///
 /// Equities market data stays on [MarketDataClient] (Yahoo). This client only
 /// handles private portfolio + orders once API key and secret are configured
-/// under Settings → Data sources.
+/// under Settings → Data sources (Configure on the Alpaca row).
 ///
 /// - Paper: `https://paper-api.alpaca.markets`
 /// - Live: `https://api.alpaca.markets`

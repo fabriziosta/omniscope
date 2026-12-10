@@ -151,7 +151,7 @@ Settings persists opt-outs in the unified config `dataSources` slice ([`DataSour
 - Unofficial / unstable; handle HTTP errors and empty `chart.result` gracefully.
 - Educational use; do not scrape aggressively.
 
-Default Markets watchlist: [`lib/data/market/models.dart`](lib/data/market/models.dart) (`defaultWatchlistEntries` / `defaultWatchlist`) — curated Yahoo symbols (no free “list all” API). Markets tab ([`MarketsScreen`](lib/features/markets/markets_screen.dart)) uses master–detail for **Favorites / Invest interest / Indices / ETFs / Stocks** plus each enabled **crypto exchange** ([`MarketFavoritesPane`](lib/features/markets/market_favorites_body.dart), [`MarketInvestInterestPane`](lib/features/markets/market_invest_interest_body.dart), [`MarketKindPane`](lib/features/markets/market_kind_body.dart), [`CryptoExchangePairsPane`](lib/features/crypto/crypto_exchange_pairs_body.dart)); equity kinds load `watchlistSymbolsForKind` in pages via [`QuotesListController`](lib/features/quotes/quotes_list_controller.dart) and group by exchange via `groupQuotesByKindAndExchange`. Favorites and Invest interest are separate ordered lists for equities and spot pairs (a symbol may be in both or either).
+Default Markets watchlist: [`lib/data/market/models.dart`](lib/data/market/models.dart) (`defaultWatchlistEntries` / `defaultWatchlist`) — curated Yahoo symbols (no free “list all” API). Markets tab ([`MarketsScreen`](lib/features/markets/markets_screen.dart)) uses master–detail for **Favorites / Invest interest / Indices / ETFs / Stocks** plus each enabled **crypto exchange** ([`MarketFavoritesPane`](lib/features/markets/market_favorites_body.dart), [`MarketInvestInterestPane`](lib/features/markets/market_invest_interest_body.dart), [`MarketKindPane`](lib/features/markets/market_kind_body.dart), [`CryptoExchangePairsPane`](lib/features/crypto/crypto_exchange_pairs_body.dart)); equity kinds load `watchlistSymbolsForKind` in pages via [`QuotesListController`](lib/features/quotes/quotes_list_controller.dart) as a flat quote list (same pattern as crypto spot pairs). Favorites and Invest interest are separate ordered lists for equities and spot pairs (a symbol may be in both or either).
 
 ## Crypto exchanges — `CryptoExchangeClient`
 
@@ -169,7 +169,7 @@ lib/data/brokers/
   alpaca/                           # Alpaca paper/live portfolio + orders
 ```
 
-Venues register in **one place**: [`VenueCatalog.build`](lib/data/venues/venue_catalog.dart) (wired from [`lib/main.dart`](lib/main.dart)). Settings → Credentials cards and config `secrets` key ids are **derived from the catalog** — do not hard-code per-venue Settings widgets.
+Venues register in **one place**: [`VenueCatalog.build`](lib/data/venues/venue_catalog.dart) (wired from [`lib/main.dart`](lib/main.dart)). Settings → Data sources rows (enable + Configure) and config `secrets` key ids are **derived from the catalog** — do not hard-code per-venue Settings widgets.
 
 ### Adding a crypto exchange
 
@@ -177,8 +177,8 @@ Venues register in **one place**: [`VenueCatalog.build`](lib/data/venues/venue_c
 2. Map that venue’s DTOs → `Quote` / `Candle`; implement `handlesSymbol`.
 3. Optionally override `canFetchPortfolio` / `fetchPortfolio` / orders; declare a static `VenueCredentialSchema`.
 4. Append one `VenueRegistration.crypto(...)` line in [`VenueCatalog.build`](lib/data/venues/venue_catalog.dart) and add the id to `VenueCatalog.knownCredentialVenueIds`.
-5. Document `OMNISCOPE_<EXCHANGE_ID>_API_{KEY|SECRET|TOKEN}` as config `secrets` / canary process-env key names (Settings → Credentials).
-6. It appears under Settings → Crypto venues + generic Credentials automatically (enabled by default via [`DataSourceSettings`](lib/data/settings/data_source_settings.dart)).
+5. Document `OMNISCOPE_<EXCHANGE_ID>_API_{KEY|SECRET|TOKEN}` as config `secrets` / canary process-env key names (Settings → Data sources).
+6. It appears as one Settings → Data sources row (enable + Configure) automatically (enabled by default via [`DataSourceSettings`](lib/data/settings/data_source_settings.dart)).
 7. Document public endpoints / terms in [`README.md`](README.md) **Market data** (user-facing) and note wiring in [`docs/architecture.md`](docs/architecture.md) if needed.
 8. Add recorded response fixtures under `test/fixtures/venues/<id>/` and MockClient contract tests (see **Venue API health** below); extend [`tool/venue_canary.dart`](tool/venue_canary.dart) probes for the new venue.
 
@@ -188,7 +188,7 @@ Venues register in **one place**: [`VenueCatalog.build`](lib/data/venues/venue_c
 2. Override live portfolio + order methods; declare `VenueCredentialSchema` (use `supportsTradingMode` when paper/live hosts differ).
 3. Append one `VenueRegistration.broker(...)` in [`VenueCatalog.build`](lib/data/venues/venue_catalog.dart) and update `knownCredentialVenueIds`.
 4. Document `OMNISCOPE_<EXCHANGE_ID>_API_{KEY|SECRET|TOKEN}` (and optional `_TRADING_MODE`) as config `secrets` / canary process-env key names.
-5. Settings → Brokers toggle + Credentials card appear automatically; Live portfolio / Confirm stay gated until key+secret unlock `canFetchPortfolio` / `canPlaceOrders`.
+5. Settings → Data sources shows one broker row (enable + Configure) automatically; Live portfolio / Confirm stay gated until key+secret unlock `canFetchPortfolio` / `canPlaceOrders`.
 6. Add fixtures + canary portfolio probe (same **Venue API health** rules as crypto).
 
 ### Venue API health
@@ -298,7 +298,7 @@ Trade proposal fields `{ticker, action, quantity, rationale, risk_approved}` —
 - Model IDs come from [`assets/agents/llm_models.json`](assets/agents/llm_models.json) via `LlmModelCatalog`. Custom provider uses free-text model id + base URL.
 - Secrets keys use `OMNISCOPE_*` names in the config `secrets` slice via [`EnvSecretsRepository`](lib/data/settings/env_secrets_repository.dart).
   - LLM: `OMNISCOPE_<PROVIDER>_API_KEY` → Settings → Agents.
-  - Exchanges: `OMNISCOPE_<EXCHANGE_ID>_API_{KEY|SECRET|TOKEN}` → Settings → Credentials.
+  - Exchanges: `OMNISCOPE_<EXCHANGE_ID>_API_{KEY|SECRET|TOKEN}` → Settings → Data sources (Configure on the venue row).
   - Venue canary / CI may also supply the same names as process environment variables.
 
 ### In-app chat
@@ -346,7 +346,7 @@ Single JSON document for secrets, favorites, and all customizations ([`UserConfi
 - **Defaults:** [`UserConfigDefaults`](lib/data/settings/user_config_defaults.dart) seeds every slice when the file is created. On load (and Import), missing top-level or nested keys are deep-merged from those defaults and written back — existing user values win; new feature fields never fail the load. **Invalid values** (wrong JSON type or unknown enum token such as a bogus theme mode / palette) are overwritten with the matching default and persisted so a hand-edited `omniscope.json` cannot crash startup. When adding a config field, update `UserConfigDefaults` (including any enum allowlist) so older files pick it up next session.
 - **Config version:** [`UserConfigKeys.currentVersion`](lib/data/settings/user_config_keys.dart) is **2** (fresh installs seed v2). **v1→v2** is a one-shot upgrade on first load after repos hydrate: [`UserConfigMigrations.runOnce`](lib/data/settings/user_config_migrations.dart) (wired from [`UserConfigBootstrap`](lib/data/settings/user_config_bootstrap.dart) / cold start and Import reload) promotes legacy `agents.connections` into `llmRuntime` / `agentApp`, seeds per-chat fields from global flags, strips legacy chat `roleId` keys, clears the connections slice, then persists `version: 2`. A second load is a no-op. Legacy SharedPreferences keys still absorb once on load (separate from document version).
 - **Pre-v2 legacy (v1 document):** legacy `roleId` chat threads still parse to `chatId` on load; until v2 is written, persisted chat JSON may retain transitional `roleId` / `legacyRoleId` keys. Specialty `roleId` on trade proposals / Activity is unchanged.
-- Treat the file as secrets — it may contain API keys. Enter keys in Settings → Agents / Data sources → Credentials, or Import a config JSON; there is no project `.env` dual-sync.
+- Treat the file as secrets — it may contain API keys. Enter keys in Settings → Agents / Data sources (Configure on each venue row), or Import a config JSON; there is no project `.env` dual-sync.
 
 Favorites ([`FavoritesRepository`](lib/data/settings/favorites_repository.dart)): ordered `symbols` (starred) plus ordered `investInterest` (agent-facing) under the same `favorites` slice, with optional `investInterestProvenance` map (`user` | `agent` per symbol; missing → You). Markets sidebar has **Favorites** and **Invest interest** subgroups; each pane can **Clear all** (confirm). Legacy `{ markets, crypto }` config slices migrate on load (`investInterest` defaults to `[]`). Clearing favorites does not wipe invest interest (and vice versa).
 
@@ -357,7 +357,7 @@ Shell tab **Settings** (and Markets, Portfolio, Agents) use [`MasterDetailShell`
 - **About** — tagline ([`AppCopy`](lib/core/app_copy.dart)), version ([`AppInfo`](lib/core/app_info.dart)), educational disclaimer.
 - **Appearance** — brightness + color set ([`ThemeSettings`](lib/data/settings/theme_settings.dart) / [`BrandPalette`](lib/core/brand_colors.dart)), list density / price format / default chart range ([`DisplaySettings`](lib/data/settings/display_settings.dart)).
 - **Mandate (per chat)** — investing goal, horizon, universe, risk rails (max Invest interest symbols, max open proposals, max Autopilot fills/day for that chat, optional max daily realized loss, optional max notional — **enforced** on Confirm/Autopilot), and preferred schedule cadence ([`ChatMandate`](lib/data/settings/mandate_settings.dart) on [`AgentChatThread`](lib/data/agents/chat_models.dart)). Edit via Agents list / chat ⋯ **Mandate…**. Agents read via `getMandate` and may propose Invest interest diffs (Confirm, or Autopilot add-only). New chats use the same defaults as before; existing chats without a mandate are seeded once from any legacy global `mandate` slice.
-- **Data sources** — equities / crypto / broker enable toggles + venue credentials (Connect live from the Portfolio tab opens the same credentials editor).
+- **Data sources** — one row per market provider / venue (enable toggle + Configure when credentials apply). Connect live from the Portfolio tab opens the same credentials editor.
 - **Agents** — LLM provider keys + **light/heavy** model picks per provider (Add/Edit via dialog; on-device only via [`EnvSecretsRepository.setLlmApiKey`](lib/data/settings/env_secrets_repository.dart) / [`LlmRuntimeSettings`](lib/data/agents/llm_runtime_settings.dart)); status: red = missing key; after **Save** or **Test**, green = Connected / red = Needs attention from a cheap list-models probe ([`LlmConnectionProbe`](lib/data/agents/llm_connection_probe.dart)); session-only ([`LlmConnectionStatusStore`](lib/data/agents/llm_connection_status_store.dart)) — never auto-clears keys. Also: exchange-credential summary + bulk clear, shared memory editor, Schedule ([`AgentAppSettings`](lib/data/agents/agent_app_settings.dart)), clear chats / proposals+activity, **Reset LLM keys & models**, **Reset agent prefs**. Per-chat mood / Autopilot portfolio ([`ChatAgentSettings`](lib/data/agents/chat_agent_settings.dart)), Autopilot on/off, Memory, and Mandate live on [`AgentChatThread`](lib/data/agents/chat_models.dart) (edit via Agents list / chat ⋯). Catalog specialties are always available to the orchestrator.
 - **Data & privacy** — config path, desktop custom path, Import / Export JSON. Clear favorites / Invest interest from Markets panes; practice reset from the Portfolio tab ⋯ menu.
 

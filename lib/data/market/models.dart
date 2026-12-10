@@ -218,33 +218,6 @@ List<String> watchlistSymbolsForKind(MarketAssetKind kind) {
       .toList(growable: false);
 }
 
-/// Quotes under one exchange within an asset group.
-class MarketExchangeGroup {
-  const MarketExchangeGroup({
-    required this.exchange,
-    required this.quotes,
-  });
-
-  final String exchange;
-  final List<Quote> quotes;
-}
-
-/// Asset-kind group with exchange subgroups.
-class MarketKindGroup {
-  const MarketKindGroup({
-    required this.kind,
-    required this.exchanges,
-  });
-
-  final MarketAssetKind kind;
-  final List<MarketExchangeGroup> exchanges;
-
-  String get label => kind.label;
-
-  int get quoteCount =>
-      exchanges.fold(0, (sum, group) => sum + group.quotes.length);
-}
-
 /// Friendly label for Yahoo exchange strings (falls back to raw / Other).
 String displayExchangeName(String? exchange) {
   final raw = exchange?.trim();
@@ -265,8 +238,8 @@ String displayExchangeName(String? exchange) {
 
 /// Short plain-language note for a [displayExchangeName] label.
 ///
-/// Used next to exchange headers in Markets so acronyms like NYSE / Nasdaq
-/// are not a dead end for learners. Returns null when we have no blurb.
+/// Used on asset detail exchange chips so acronyms like NYSE / Nasdaq are not
+/// a dead end for learners. Returns null when we have no blurb.
 String? exchangeDescription(String displayName) {
   return switch (displayName) {
     'NYSE' =>
@@ -289,41 +262,4 @@ String? exchangeDescription(String displayName) {
       'Listings without a known exchange label.',
     _ => null,
   };
-}
-
-/// Groups quotes by curated asset kind, then by exchange.
-///
-/// Kind order follows [MarketAssetKind] declaration. Empty kinds are omitted.
-/// Unknown symbols (not in the curated map) are skipped.
-List<MarketKindGroup> groupQuotesByKindAndExchange(List<Quote> quotes) {
-  final byKind = <MarketAssetKind, Map<String, List<Quote>>>{};
-
-  for (final quote in quotes) {
-    final kind = watchlistKindBySymbol[quote.symbol];
-    if (kind == null) continue;
-    final exchange = displayExchangeName(quote.exchange);
-    final exchanges = byKind.putIfAbsent(kind, () => {});
-    exchanges.putIfAbsent(exchange, () => []).add(quote);
-  }
-
-  final groups = <MarketKindGroup>[];
-  for (final kind in MarketAssetKind.values) {
-    final exchanges = byKind[kind];
-    if (exchanges == null || exchanges.isEmpty) continue;
-
-    final exchangeNames = exchanges.keys.toList()..sort();
-    groups.add(
-      MarketKindGroup(
-        kind: kind,
-        exchanges: [
-          for (final name in exchangeNames)
-            MarketExchangeGroup(
-              exchange: name,
-              quotes: List<Quote>.unmodifiable(exchanges[name]!),
-            ),
-        ],
-      ),
-    );
-  }
-  return groups;
 }

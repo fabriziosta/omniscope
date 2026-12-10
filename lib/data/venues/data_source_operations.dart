@@ -212,7 +212,7 @@ abstract final class DataSourceOperationsCatalog {
             ? 'Enable this venue in Settings'
             : (!client.supportsLivePortfolio
                 ? 'Live balances not supported'
-                : 'Add API key and secret under Credentials'),
+                : 'Configure an API key and secret for this source'),
       ),
       DataSourceOperationEntry(
         id: DataSourceOperationId.marketBuy,
@@ -221,7 +221,7 @@ abstract final class DataSourceOperationsCatalog {
             : DataSourceOperationAvailability.locked,
         lockReason: !enabled
             ? 'Enable this venue in Settings'
-            : 'Add API key and secret under Credentials',
+            : 'Configure an API key and secret for this source',
       ),
       DataSourceOperationEntry(
         id: DataSourceOperationId.marketSell,
@@ -230,7 +230,7 @@ abstract final class DataSourceOperationsCatalog {
             : DataSourceOperationAvailability.locked,
         lockReason: !enabled
             ? 'Enable this venue in Settings'
-            : 'Add API key and secret under Credentials',
+            : 'Configure an API key and secret for this source',
       ),
       DataSourceOperationEntry(
         id: DataSourceOperationId.scheduleBuySellRevalidate,
@@ -240,7 +240,7 @@ abstract final class DataSourceOperationsCatalog {
         lockReason: !canTrade
             ? (!enabled
                 ? 'Enable this venue in Settings'
-                : 'Add API key and secret under Credentials')
+                : 'Configure an API key and secret for this source')
             : 'Turn on Schedule for an Investing chat',
       ),
     ];

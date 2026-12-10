@@ -365,6 +365,7 @@ void main() {
     expect(find.text('Stocks'), findsOneWidget);
     expect(find.text('Crypto.com'), findsOneWidget);
     expect(find.text('Spot pairs'), findsOneWidget);
+    expect(find.byKey(const ValueKey('markets-nav-separator')), findsOneWidget);
     expect(find.text('0 symbols'), findsNothing);
     expect(
       find.text(
@@ -388,13 +389,11 @@ void main() {
     await tester.tap(find.text('Stocks'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 400));
-    // First page of stocks (page size 15); AAPL/MSFT → Nasdaq, rest → Other.
+    // Flat quote list (watchlist order); no exchange section headers.
     expect(find.text('AAPL'), findsOneWidget);
     expect(find.text('MSFT'), findsOneWidget);
-    expect(find.text('Nasdaq'), findsOneWidget);
-    expect(find.text('Other'), findsOneWidget);
-    expect(find.text('Nasdaq  ·  2'), findsNothing);
-    expect(find.text('Other  ·  13'), findsNothing);
+    expect(find.text('Curated symbols. Load more for the next page.'), findsOneWidget);
+    expect(find.text('Grouped by exchange. Load more for the next page of symbols.'), findsNothing);
     // Load-more control may sit below the fold on a phone surface.
     await tester.scrollUntilVisible(
       find.textContaining('Showing'),
@@ -489,7 +488,7 @@ void main() {
     expect(find.text('Compact'), findsWidgets);
     expect(find.text('Numbers'), findsWidgets);
     expect(find.text('Charts'), findsWidgets);
-    expect(find.text('Market providers'), findsNothing);
+    expect(find.text('Yahoo Finance'), findsNothing);
 
     // Switching to Settings auto-opens the nav drawer — do not toggle the
     // burger here (that would close it). Wait for the open animation.
@@ -506,37 +505,22 @@ void main() {
     );
     expect(find.text('Brightness'), findsWidgets);
 
-    // Header tap selects the section and expands subsections; nav stays open.
+    // Header tap selects Data sources (no subsections); nav stays open.
     await tester.tap(find.text('Data sources'));
     await tester.pumpAndSettle();
-    expect(find.text('Market providers'), findsWidgets);
-    expect(find.text('Crypto venues'), findsWidgets);
-    expect(find.text('Yahoo Finance'), findsWidgets);
-    expect(find.text('Crypto.com'), findsWidgets);
-    expect(find.text('Credentials'), findsWidgets);
+    expect(find.text('Market providers'), findsNothing);
+    expect(find.text('Crypto venues'), findsNothing);
+    expect(find.text('Credentials'), findsNothing);
+    expect(find.text('Yahoo Finance'), findsOneWidget);
+    expect(find.text('Crypto.com'), findsOneWidget);
     expect(find.text('System'), findsNothing);
 
-    // Subsection tap (sidebar row) scrolls into the body and closes the nav.
+    // Data sources has no subsections, so the header tap left the nav open.
     final settingsNav = find.byType(MasterDetailNavList);
     final settingsNavScrollable = find.descendant(
       of: settingsNav,
       matching: find.byType(Scrollable),
     );
-    final marketProvidersNav = find.descendant(
-      of: settingsNav,
-      matching: find.text('Market providers'),
-    );
-    await tester.ensureVisible(marketProvidersNav);
-    await tester.tap(marketProvidersNav);
-    await tester.pumpAndSettle();
-    // Nav closed — only the body label remains.
-    expect(find.text('Market providers'), findsOneWidget);
-    expect(find.text('Credentials'), findsOneWidget);
-
-    tester
-        .widget<MasterDetailMenuButton>(find.byType(MasterDetailMenuButton))
-        .onPressed();
-    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.descendant(of: settingsNav, matching: find.text('Agents')),
       120,
@@ -582,23 +566,6 @@ void main() {
     await tester.tap(find.text('Dark'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-  });
-
-  test('groups watchlist quotes by kind then exchange', () {
-    final groups = groupQuotesByKindAndExchange(const [
-      Quote(symbol: 'AAPL', price: 1, exchange: 'NMS'),
-      Quote(symbol: 'SAP.DE', price: 1, exchange: 'XETRA'),
-      Quote(symbol: 'SPY', price: 1, exchange: 'NYSEArca'),
-      Quote(symbol: '^GSPC', price: 1, exchange: 'SNP'),
-    ]);
-
-    expect(groups.map((g) => g.kind), [
-      MarketAssetKind.indices,
-      MarketAssetKind.etfs,
-      MarketAssetKind.stocks,
-    ]);
-    expect(groups[2].exchanges.map((e) => e.exchange), ['Nasdaq', 'Xetra']);
-    expect(groups[2].exchanges[0].quotes.single.symbol, 'AAPL');
   });
 
   test('exchangeDescription explains common venues', () {

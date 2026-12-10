@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../core/app_copy.dart';
 import '../../core/fade_page_route.dart';
@@ -19,7 +18,6 @@ import '../../widgets/quote_sort_bar.dart';
 import '../../widgets/quotes_async_body.dart';
 import '../../widgets/quotes_load_more_bar.dart';
 import '../../widgets/quotes_paging_error_listener.dart';
-import '../../widgets/section_caption.dart';
 import '../../widgets/symbol_search.dart';
 import '../asset_detail/asset_detail_screen.dart';
 import '../quotes/quotes_list_controller.dart';
@@ -69,8 +67,6 @@ class _MarketKindPaneView extends StatefulWidget {
 
 class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
   DataSourceSettings? _dataSources;
-  List<Quote>? _groupedQuotesSource;
-  MarketKindGroup? _cachedGroup;
   var _sortMode = QuoteSortMode.asListed;
 
   @override
@@ -104,18 +100,6 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
     pushFadePage(context, AssetDetailScreen(symbol: symbol));
   }
 
-  MarketKindGroup? _groupForKind(List<Quote> quotes) {
-    if (identical(_groupedQuotesSource, quotes) && _cachedGroup != null) {
-      return _cachedGroup;
-    }
-    final matching = groupQuotesByKindAndExchange(quotes)
-        .where((g) => g.kind == widget.kind);
-    final group = matching.isEmpty ? null : matching.first;
-    _groupedQuotesSource = quotes;
-    _cachedGroup = group;
-    return group;
-  }
-
   @override
   Widget build(BuildContext context) {
     final dataSources = context.watch<DataSourceSettings>();
@@ -123,11 +107,12 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
     final enabledEquities =
         equities.enabledWhere(dataSources.isMarketEnabled);
     final title = widget.kind.label;
+    final density = context.watch<DisplaySettings>().listDensity;
+    final gap = density == ListDensity.compact ? 4.0 : 8.0;
 
     return MasterDetailContentPane(
       title: title,
-      subtitle:
-          'Grouped by exchange. Load more for the next page of symbols.',
+      subtitle: 'Curated symbols. Load more for the next page.',
       onOpenMenu: widget.onOpenMenu,
       trailing: const AgentLaunchButton(
         intent: AgentLaunchIntent.explainMarketsLiteracy,
@@ -155,14 +140,35 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
                       child: QuotesAsyncBody(
                         errorTitle: 'Could not load $title',
                         builder: (context, quotes) {
-                          final group = _groupForKind(quotes);
-                          if (group == null || group.exchanges.isEmpty) {
+                          if (quotes.isEmpty) {
                             return const AppEmptyView(AppCopy.noQuotes);
                           }
-                          return _VirtualizedExchangeQuotes(
-                            group: sortMarketKindGroup(group, _sortMode),
-                            sortMode: _sortMode,
-                            onOpenAsset: _openAsset,
+                          final ordered = sortQuotes(quotes, _sortMode);
+                          return ListView.builder(
+                            key: PageStorageKey<String>(
+                              'markets-quotes-${_sortMode.id}',
+                            ),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                            itemCount: ordered.length + 1,
+                            itemBuilder: (context, index) {
+                              if (index == ordered.length) {
+                                return const QuotesLoadMoreBar();
+                              }
+                              final quote = ordered[index];
+                              return Padding(
+                                key: ValueKey(
+                                  '${_sortMode.id}-${quote.symbol}',
+                                ),
+                                padding: EdgeInsets.only(
+                                  bottom: index < ordered.length - 1 ? gap : 0,
+                                ),
+                                child: QuoteListTile(
+                                  quote: quote,
+                                  density: density,
+                                  onTap: () => _openAsset(quote.symbol),
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -171,113 +177,6 @@ class _MarketKindPaneViewState extends State<_MarketKindPaneView> {
                 ],
               ),
             ),
-    );
-  }
-}
-
-/// Flat [ListView.builder] of exchange headers + quote rows (virtualized).
-///
-/// When [sortMode] is not [QuoteSortMode.asListed], exchange headers are
-/// omitted — the list is a single globally sorted run.
-class _VirtualizedExchangeQuotes extends StatelessWidget {
-  const _VirtualizedExchangeQuotes({
-    required this.group,
-    required this.sortMode,
-    required this.onOpenAsset,
-  });
-
-  final MarketKindGroup group;
-  final QuoteSortMode sortMode;
-  final ValueChanged<String> onOpenAsset;
-
-  @override
-  Widget build(BuildContext context) {
-    final density = context.select<DisplaySettings, ListDensity>(
-      (d) => d.listDensity,
-    );
-    final gap = density == ListDensity.compact ? 4.0 : 8.0;
-    final showExchangeHeaders = sortMode == QuoteSortMode.asListed;
-    final entries = <_ListEntry>[];
-    for (final exchangeGroup in group.exchanges) {
-      if (showExchangeHeaders && exchangeGroup.exchange.isNotEmpty) {
-        entries.add(_ListEntry.header(exchangeGroup.exchange));
-      }
-      for (final quote in exchangeGroup.quotes) {
-        entries.add(_ListEntry.quote(quote));
-      }
-    }
-
-    return ListView.builder(
-      key: PageStorageKey<String>('markets-quotes-${sortMode.id}'),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-      itemCount: entries.length + 1,
-      itemBuilder: (context, index) {
-        if (index == entries.length) {
-          return const QuotesLoadMoreBar();
-        }
-        final entry = entries[index];
-        if (entry.isHeader) {
-          return Padding(
-            padding: EdgeInsets.only(
-              top: index == 0 ? 0 : 12,
-              bottom: density == ListDensity.compact ? 4 : 6,
-            ),
-            child: _ExchangeCaption(entry.exchange!),
-          );
-        }
-        return Padding(
-          padding: EdgeInsets.only(bottom: gap),
-          child: QuoteListTile(
-            key: ValueKey('${sortMode.id}-${entry.quote!.symbol}'),
-            quote: entry.quote!,
-            density: density,
-            onTap: () => onOpenAsset(entry.quote!.symbol),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _ListEntry {
-  const _ListEntry.header(this.exchange)
-      : quote = null,
-        isHeader = true;
-
-  const _ListEntry.quote(this.quote)
-      : exchange = null,
-        isHeader = false;
-
-  final String? exchange;
-  final Quote? quote;
-  final bool isHeader;
-}
-
-/// Single-exchange caption: name plus muted blurb when known.
-class _ExchangeCaption extends StatelessWidget {
-  const _ExchangeCaption(this.name);
-
-  final String name;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final blurb = exchangeDescription(name);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionCaption(name),
-        if (blurb != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            blurb,
-            style: theme.textTheme.small.copyWith(
-              color: theme.colorScheme.mutedForeground,
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

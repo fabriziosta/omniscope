@@ -34,7 +34,7 @@ extension SettingsNavSectionX on SettingsNavSection {
         SettingsNavSection.appearance =>
           'Brightness, color set, lists, numbers, charts',
         SettingsNavSection.dataSources =>
-          'Market providers, crypto venues, credentials',
+          'Turn sources on and add API keys',
         SettingsNavSection.agents =>
           'LLM keys, models, shared memory, and Schedule',
         SettingsNavSection.dataAndPrivacy => 'Config path and backup',
@@ -56,15 +56,7 @@ extension SettingsNavSectionX on SettingsNavSection {
             SettingsNavSubsection(id: 'numbers', title: 'Numbers'),
             SettingsNavSubsection(id: 'charts', title: 'Charts'),
           ],
-        SettingsNavSection.dataSources => const [
-            SettingsNavSubsection(
-              id: 'marketProviders',
-              title: 'Market providers',
-            ),
-            SettingsNavSubsection(id: 'cryptoVenues', title: 'Crypto venues'),
-            SettingsNavSubsection(id: 'brokers', title: 'Brokers'),
-            SettingsNavSubsection(id: 'credentials', title: 'Credentials'),
-          ],
+        SettingsNavSection.dataSources => const [],
         SettingsNavSection.agents => const [
             SettingsNavSubsection(
               id: 'llmKeys',
@@ -125,6 +117,7 @@ class SettingsNavExpandableGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasSubsections = section.subsections.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -133,9 +126,10 @@ class SettingsNavExpandableGroup extends StatelessWidget {
           icon: section.icon,
           selected: selected,
           expanded: expanded,
+          showExpandChevron: hasSubsections,
           onTap: onHeaderTap,
         ),
-        if (expanded) ...[
+        if (hasSubsections && expanded) ...[
           const SizedBox(height: 4),
           for (final sub in section.subsections) ...[
             Padding(
@@ -160,6 +154,7 @@ class _SettingsNavSectionHeader extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.expanded,
+    required this.showExpandChevron,
     required this.onTap,
   });
 
@@ -167,6 +162,7 @@ class _SettingsNavSectionHeader extends StatelessWidget {
   final IconData icon;
   final bool selected;
   final bool expanded;
+  final bool showExpandChevron;
   final VoidCallback onTap;
 
   @override
@@ -234,14 +230,15 @@ class _SettingsNavSectionHeader extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Transform.rotate(
-                      angle: expanded ? 0 : -math.pi / 2,
-                      child: Icon(
-                        LucideIcons.chevronDown,
-                        size: 14,
-                        color: muted,
+                    if (showExpandChevron)
+                      Transform.rotate(
+                        angle: expanded ? 0 : -math.pi / 2,
+                        child: Icon(
+                          LucideIcons.chevronDown,
+                          size: 14,
+                          color: muted,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

@@ -71,30 +71,6 @@ List<Quote> sortQuotes(List<Quote> quotes, QuoteSortMode mode) {
   return sorted;
 }
 
-/// Applies [mode] to a kind group.
-///
-/// [QuoteSortMode.asListed] keeps exchange subgroups. Any other mode flattens
-/// all quotes into one list so movers rank globally (not only within an
-/// exchange of 1–2 symbols).
-MarketKindGroup sortMarketKindGroup(MarketKindGroup group, QuoteSortMode mode) {
-  if (mode == QuoteSortMode.asListed) return group;
-
-  final flat = <Quote>[
-    for (final exchange in group.exchanges) ...exchange.quotes,
-  ];
-  if (flat.isEmpty) return group;
-
-  return MarketKindGroup(
-    kind: group.kind,
-    exchanges: [
-      MarketExchangeGroup(
-        exchange: '',
-        quotes: List<Quote>.unmodifiable(sortQuotes(flat, mode)),
-      ),
-    ],
-  );
-}
-
 int _compareNullableDesc(double? a, double? b) {
   if (a == null && b == null) return 0;
   if (a == null) return 1;
