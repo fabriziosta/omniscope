@@ -366,7 +366,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final index = context.select<ShellNavigationController, int>(
       (nav) => nav.tabIndex,
     );
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return InTabBackScope(
       registry: _inTabBack,
@@ -394,22 +394,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: Column(
               children: [
                 Expanded(
-                  child: IndexedStack(
-                    index: index,
-                    children: [
-                      for (var i = 0; i < _pages.length; i++)
-                        _TabNavigator(
-                          tabIndex: i,
-                          navigatorKey: _tabNavigatorKeys[i],
-                          observer: _tabObservers[i],
-                          root: _pages[i],
-                        ),
-                    ],
+                  // Lift tab content above the IME so chat composers stay
+                  // visible (Android phones + narrow Web).
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: bottomInset),
+                    child: IndexedStack(
+                      index: index,
+                      children: [
+                        for (var i = 0; i < _pages.length; i++)
+                          _TabNavigator(
+                            tabIndex: i,
+                            navigatorKey: _tabNavigatorKeys[i],
+                            observer: _tabObservers[i],
+                            root: _pages[i],
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 // Hide bottom chrome while the IME is open so chat composers
                 // keep space (Android phones + narrow Web).
-                if (!keyboardOpen)
+                if (bottomInset == 0)
                   Padding(
                     padding: const EdgeInsets.only(top: _agentsFabProtrusion),
                     child: Stack(
